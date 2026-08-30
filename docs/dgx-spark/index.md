@@ -1,0 +1,32 @@
+---
+type: Index
+title: DGX Spark Notes
+description: DGX Spark platform 지식과 최신 ecosystem snapshot의 진입점.
+tags: [dgx-spark, index]
+timestamp: 2026-08-25
+---
+
+# DGX Spark Notes
+
+## Current
+
+- [Platform and Operations](platform.md) - 비교적 오래 유지되는 GB10 특성과 운영 기준
+- [Forum Watch — 2026-08](forum-watch-2026-08.md) - 최근 포럼 흐름, 기술 상태, 사용자 평가
+- [Model Candidates — 2026-08](model-candidates-2026-08.md) - 다음 recipe로 검증할 모델 후보
+- [Qwen3.8 Flash Next — 2026-08-30](qwen38-flash-next-2026-08-30.md) - 단일 Spark NVMe-backed PLE recipe와 SM121 수정판
+
+## Update Rule
+
+- Current cutoff: `2026-08-30`
+- 모델, image, runtime, forum 평가는 확인 날짜와 source 종류를 함께 기록
+- NVIDIA 공식 안내, maintainer 설명, community 재현, 개인 경험을 구분
+- Forum category의 날짜는 원글 작성일이 아니라 마지막 활동일일 수 있으므로 원글 날짜를 별도 확인
+- 의미 있는 변화가 있을 때만 새 snapshot 추가. 매달 형식적으로 생성하지 않음
+- 과거 snapshot을 최신 판단으로 덮어쓰지 않고 이 index의 `Current` link만 갱신
+- Recipe 구현에 직접 필요한 CLI·format·compatibility 결론은 [Implementation Research](../index.md#implementation-research)에 보관
+
+## Why This Index Exists
+
+- DGX Spark 문서는 날짜가 있는 snapshot이 계속 추가될 수 있음
+- 사용자가 최신 문서를 파일명에서 추측하지 않도록 current pointer 제공
+- `docs/index.md`와 이 파일 외에 directory별 index는 두지 않음
