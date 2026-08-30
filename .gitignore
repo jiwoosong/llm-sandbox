@@ -1,0 +1,16 @@
+.env
+__pycache__/
+.pytest_cache/
+*.py[cod]
+
+# tool-eval-bench owns these native artifacts. Keep only the thin catalog in Git.
+results/raw/*
+!results/raw/.gitkeep
+
+# A tool-eval-bench command accidentally run from the repository root writes here.
+/data/
+
+# Local scenario packs may contain private or organization-specific examples.
+bench/private/*
+!bench/private/.gitkeep
+bench/profiles/local-*.args

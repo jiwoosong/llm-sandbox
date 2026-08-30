@@ -1,0 +1,493 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LAB_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+RECIPES_DIR="$LAB_ROOT/recipes"
+RESULTS_DIR="$LAB_ROOT/results"
+RAW_DIR="$RESULTS_DIR/raw"
+INDEX_FILE="$RESULTS_DIR/index.jsonl"
+BENCH_PROFILES_DIR="$LAB_ROOT/bench/profiles"
+REPORT_SCRIPT="$LAB_ROOT/scripts/report.py"
+
+_lab_usage() {
+    cat <<'EOF'
+Local LLM Recipe Sandbox
+
+Usage:
+  ./lab list
+  ./lab show <recipe>
+  ./lab build <recipe>
+  ./lab up <recipe>
+  ./lab down <recipe>
+  ./lab status [recipe]
+  ./lab bench <recipe> [--hard | --profile <name>]
+  ./lab report
+
+Lifecycle steps are independent. Run build, up, bench, and down explicitly.
+EOF
+}
+
+_lab_die() {
+    printf 'lab: %s\n' "$*" >&2
+    exit 1
+}
+
+_lab_require_command() {
+    command -v "$1" >/dev/null 2>&1 || _lab_die "required command not found: $1"
+}
+
+_lab_validate_recipe_name() {
+    local recipe=${1:-}
+    [[ "$recipe" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] ||
+        _lab_die "invalid recipe name '$recipe' (use letters, numbers, dot, underscore, or dash)"
+}
+
+_lab_resolve_recipe_dir() {
+    local recipe=$1
+    local candidate resolved
+
+    _lab_validate_recipe_name "$recipe"
+    candidate="$RECIPES_DIR/$recipe"
+    [[ -d "$candidate" ]] || _lab_die "unknown recipe '$recipe'; run './lab list'"
+    [[ ! -L "$candidate" ]] || _lab_die "recipe directories may not be symlinks: $recipe"
+    [[ -f "$candidate/recipe.sh" && ! -L "$candidate/recipe.sh" ]] ||
+        _lab_die "recipe '$recipe' must contain a regular recipe.sh"
+
+    resolved=$(cd -- "$candidate" && pwd -P)
+    [[ "$resolved" == "$RECIPES_DIR/$recipe" ]] ||
+        _lab_die "recipe path escapes recipes/: $recipe"
+    printf '%s\n' "$resolved"
+}
+
+_lab_validate_metadata_value() {
+    local key=$1
+    local value=$2
+    [[ -n "$value" ]] || _lab_die "recipe metadata '$key' must not be empty"
+    [[ "$value" != *$'\n'* && "$value" != *$'\r'* && "$value" != *$'\t'* ]] ||
+        _lab_die "recipe metadata '$key' must be a single line without tabs"
+}
+
+_lab_load_recipe() {
+    local requested=$1
+    local key value
+
+    DIR=$(_lab_resolve_recipe_dir "$requested")
+    unset NAME MODEL ENGINE BASE_URL CONTAINER_BASE_URL SERVED_MODEL SOURCE BENCH_BACKEND
+    unset BENCH_TOKENIZER
+    unset -f build up down status 2>/dev/null || true
+
+    # recipe.sh is trusted, repository-owned code. It must be declarative when sourced.
+    # shellcheck source=/dev/null
+    source "$DIR/recipe.sh"
+
+    for key in NAME MODEL ENGINE BASE_URL; do
+        [[ -v "$key" ]] || _lab_die "recipe '$requested' is missing metadata: $key"
+        value=${!key}
+        _lab_validate_metadata_value "$key" "$value"
+    done
+    [[ "$NAME" == "$requested" ]] ||
+        _lab_die "recipe directory '$requested' does not match NAME='$NAME'"
+    [[ "$BASE_URL" == http://* || "$BASE_URL" == https://* ]] ||
+        _lab_die "recipe '$requested' BASE_URL must start with http:// or https://"
+
+    SERVED_MODEL=${SERVED_MODEL:-$MODEL}
+    SOURCE=${SOURCE:-custom}
+    BENCH_BACKEND=${BENCH_BACKEND:-$ENGINE}
+    BENCH_TOKENIZER=${BENCH_TOKENIZER:-}
+    if [[ -z "$BENCH_TOKENIZER" && "$MODEL" =~ ^[^/@:[:space:]]+/[^/@:[:space:]]+$ ]]; then
+        BENCH_TOKENIZER=$MODEL
+    fi
+    CONTAINER_BASE_URL=${CONTAINER_BASE_URL:-}
+    _lab_validate_metadata_value SERVED_MODEL "$SERVED_MODEL"
+    _lab_validate_metadata_value SOURCE "$SOURCE"
+    _lab_validate_metadata_value BENCH_BACKEND "$BENCH_BACKEND"
+    if [[ -n "$BENCH_TOKENIZER" ]]; then
+        _lab_validate_metadata_value BENCH_TOKENIZER "$BENCH_TOKENIZER"
+    fi
+    if [[ -n "$CONTAINER_BASE_URL" ]]; then
+        _lab_validate_metadata_value CONTAINER_BASE_URL "$CONTAINER_BASE_URL"
+        [[ "$CONTAINER_BASE_URL" == http://* || "$CONTAINER_BASE_URL" == https://* ]] ||
+            _lab_die "recipe '$requested' CONTAINER_BASE_URL must start with http:// or https://"
+    fi
+
+    for key in build up down; do
+        declare -F "$key" >/dev/null ||
+            _lab_die "recipe '$requested' is missing function: $key()"
+    done
+}
+
+_lab_recipe_names() {
+    local path
+    [[ -d "$RECIPES_DIR" ]] || return 0
+    for path in "$RECIPES_DIR"/*; do
+        [[ -d "$path" && -f "$path/recipe.sh" ]] || continue
+        basename -- "$path"
+    done | LC_ALL=C sort
+}
+
+_lab_probe_loaded_recipe() {
+    local models_url="${BASE_URL%/}/models"
+    local response needle
+    local -a curl_args=(-fsS --connect-timeout 1 --max-time 3)
+
+    if declare -F status >/dev/null; then
+        status >/dev/null 2>&1
+        return
+    fi
+    command -v curl >/dev/null 2>&1 || return 1
+    if [[ -n "${TOOL_EVAL_API_KEY:-}" ]]; then
+        curl_args+=(-H "Authorization: Bearer $TOOL_EVAL_API_KEY")
+    fi
+    response=$(curl "${curl_args[@]}" "$models_url" 2>/dev/null) || return 1
+    needle="\"$SERVED_MODEL\""
+    [[ "$response" == *"$needle"* ]]
+}
+
+_lab_recipe_is_running() {
+    local recipe=$1
+    (
+        _lab_load_recipe "$recipe"
+        _lab_probe_loaded_recipe
+    )
+}
+
+_lab_metadata_line() {
+    local recipe=$1
+    (
+        _lab_load_recipe "$recipe"
+        printf '%s\t%s\t%s\t%s\n' "$ENGINE" "$SOURCE" "$BASE_URL" "$MODEL"
+    )
+}
+
+_lab_list() {
+    local recipe metadata engine source base_url model state found=0
+    printf '%-40s %-12s %-26s %-8s %s\n' RECIPE ENGINE SOURCE STATUS MODEL
+    while IFS= read -r recipe; do
+        [[ -n "$recipe" ]] || continue
+        found=1
+        metadata=$(_lab_metadata_line "$recipe")
+        IFS=$'\t' read -r engine source base_url model <<<"$metadata"
+        if _lab_recipe_is_running "$recipe"; then
+            state=running
+        else
+            state=stopped
+        fi
+        printf '%-40s %-12s %-26s %-8s %s\n' \
+            "$recipe" "$engine" "$source" "$state" "$model"
+    done < <(_lab_recipe_names)
+    if (( found == 0 )); then
+        printf '%s\n' '(no recipes found)'
+    fi
+}
+
+_lab_recipe_hash() {
+    local recipe_dir=$1
+    local file relative digest executable
+    (
+        cd -- "$recipe_dir"
+        while IFS= read -r -d '' file; do
+            relative=${file#./}
+            if [[ -L "$file" ]]; then
+                digest=$(readlink -- "$file" | sha256sum)
+                digest="link:${digest%% *}"
+            else
+                digest=$(sha256sum -- "$file")
+                digest=${digest%% *}
+            fi
+            executable=-
+            [[ -x "$file" ]] && executable=x
+            printf '%s\0%s\0%s\0' "$relative" "$executable" "$digest"
+        done < <(find . \( -type f -o -type l \) -print0 | LC_ALL=C sort -z)
+    ) | sha256sum | awk '{print $1}'
+}
+
+_lab_show() {
+    local recipe=$1
+    local hash file
+    (
+        _lab_load_recipe "$recipe"
+        hash=$(_lab_recipe_hash "$DIR")
+        printf 'Recipe:       %s\n' "$NAME"
+        printf 'Identity:     %s@%s\n' "$NAME" "${hash:0:12}"
+        printf 'Recipe hash:  %s\n' "$hash"
+        printf 'Engine:       %s\n' "$ENGINE"
+        printf 'Source:       %s\n' "$SOURCE"
+        printf 'Model:        %s\n' "$MODEL"
+        printf 'Served model: %s\n' "$SERVED_MODEL"
+        if [[ -n "$BENCH_TOKENIZER" ]]; then
+            printf 'Tokenizer:    %s\n' "$BENCH_TOKENIZER"
+        fi
+        printf 'Base URL:     %s\n' "$BASE_URL"
+        if [[ -n "$CONTAINER_BASE_URL" ]]; then
+            printf 'Docker URL:   %s\n' "$CONTAINER_BASE_URL"
+        fi
+        printf 'Files:\n'
+        while IFS= read -r file; do
+            printf '  %s\n' "${file#./}"
+        done < <(cd -- "$DIR" && find . -type f -print | LC_ALL=C sort)
+    )
+}
+
+_lab_run_action() {
+    local action=$1
+    local recipe=$2
+    (
+        _lab_load_recipe "$recipe"
+        printf '==> %s %s\n' "$action" "$NAME"
+        "$action"
+        if [[ "$action" == up ]]; then
+            printf '    Host API:      %s\n' "$BASE_URL"
+            if [[ -n "$CONTAINER_BASE_URL" ]]; then
+                printf '    Docker API:    %s\n' "$CONTAINER_BASE_URL"
+            fi
+            printf '    Readiness:     ./lab status %s\n' "$NAME"
+        fi
+    )
+}
+
+_lab_status_one() {
+    local recipe=$1
+    local metadata engine source base_url model
+    metadata=$(_lab_metadata_line "$recipe")
+    IFS=$'\t' read -r engine source base_url model <<<"$metadata"
+    if _lab_recipe_is_running "$recipe"; then
+        printf '%s: running (%s)\n' "$recipe" "$base_url"
+    else
+        printf '%s: stopped or endpoint not ready (%s)\n' "$recipe" "$base_url" >&2
+        return 1
+    fi
+}
+
+_lab_read_bench_profile() {
+    local profile=$1
+    local profile_file line trimmed forbidden
+    _lab_validate_recipe_name "$profile"
+    profile_file="$BENCH_PROFILES_DIR/$profile.args"
+    [[ -f "$profile_file" && ! -L "$profile_file" ]] ||
+        _lab_die "unknown benchmark profile '$profile'; see bench/profiles/*.args"
+    BENCH_ARGS=()
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line=${line%$'\r'}
+        trimmed=${line#"${line%%[![:space:]]*}"}
+        trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+        [[ -z "$trimmed" || "${trimmed:0:1}" == '#' ]] && continue
+        case "$trimmed" in
+            --model|--model=*|--tokenizer|--tokenizer=*|--backend|--backend=*|--base-url|--base-url=*|--api-key|--api-key=*|--label|--label=*|--output-dir|--output-dir=*|--json|--json-file|--json-file=*|--trials|--trials=*)
+                forbidden=$trimmed
+                _lab_die "benchmark profile may not override wrapper option: $forbidden"
+                ;;
+        esac
+        BENCH_ARGS+=("$trimmed")
+    done < "$profile_file"
+}
+
+_lab_relative_path() {
+    local path=$1
+    [[ "$path" == "$LAB_ROOT/"* ]] || _lab_die "result path escaped repository: $path"
+    printf '%s\n' "${path#"$LAB_ROOT/"}"
+}
+
+_lab_append_index() {
+    local timestamp=$1 recipe=$2 recipe_hash=$3 git_commit=$4 engine=$5 model=$6
+    local source=$7 profile=$8 run_id=$9 result_path=${10}
+    mkdir -p -- "$RESULTS_DIR"
+    python3 - "$INDEX_FILE" "$timestamp" "$recipe" "$recipe_hash" "$git_commit" \
+        "$engine" "$model" "$source" "$profile" "$run_id" "$result_path" <<'PY'
+import json
+import sys
+
+(
+    index_path,
+    timestamp,
+    recipe,
+    recipe_hash,
+    git_commit,
+    engine,
+    model,
+    source,
+    profile,
+    run_id,
+    result_path,
+) = sys.argv[1:]
+
+record = {
+    "timestamp": timestamp,
+    "recipe": recipe,
+    "recipe_hash": recipe_hash,
+    "git_commit": git_commit or None,
+    "engine": engine,
+    "model": model,
+    "source": source,
+    "benchmark_profile": profile,
+    "benchmark_tool": "tool-eval-bench",
+    "tool_eval_run_id": run_id,
+    "result_path": result_path,
+}
+with open(index_path, "a", encoding="utf-8") as handle:
+    handle.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
+PY
+}
+
+_lab_bench() {
+    local recipe=$1
+    local profile=${2:-privacy-routing}
+    (
+        local hash identity timestamp git_commit run_dir log_file native_report run_id bench_rc tee_rc
+        local result_path export_path
+        local -a reports pipeline_status model_args
+
+        _lab_load_recipe "$recipe"
+        model_args=(--model "$SERVED_MODEL")
+        if [[ -n "$BENCH_TOKENIZER" ]]; then
+            model_args+=(--tokenizer "$BENCH_TOKENIZER")
+        fi
+        _lab_require_command tool-eval-bench
+        _lab_require_command python3
+        _lab_require_command sha256sum
+        _lab_require_command timeout
+        mkdir -p -- "$RAW_DIR"
+
+        if ! (
+            cd -- "$RAW_DIR"
+            tool-eval-bench probe --model "$SERVED_MODEL" --backend "$BENCH_BACKEND" \
+                --base-url "$BASE_URL"
+        ) >/dev/null 2>&1; then
+            _lab_die "endpoint is not ready at $BASE_URL; run './lab up $NAME' and retry"
+        fi
+
+        hash=$(_lab_recipe_hash "$DIR")
+        identity="$NAME@${hash:0:12}"
+        timestamp=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+        git_commit=$(git -C "$LAB_ROOT" rev-parse --verify HEAD 2>/dev/null || true)
+        run_dir=$(mktemp -d "$RAW_DIR/$NAME-${hash:0:12}-XXXXXX")
+        log_file="$run_dir/bench.log"
+        _lab_read_bench_profile "$profile"
+
+        printf '==> bench %s\n' "$identity"
+        printf '    profile: %s\n' "$profile"
+        printf '    time limit: 6h\n'
+        printf '    native results: %s\n' "$(_lab_relative_path "$run_dir")"
+        set +e
+        (
+            cd -- "$RAW_DIR"
+            timeout --foreground --signal=INT --kill-after=30s 6h \
+                tool-eval-bench bench \
+                "${model_args[@]}" \
+                --backend "$BENCH_BACKEND" \
+                --base-url "$BASE_URL" \
+                --label "$identity" \
+                --output-dir "$run_dir" \
+                "${BENCH_ARGS[@]}"
+        ) 2>&1 | tee "$log_file"
+        pipeline_status=("${PIPESTATUS[@]}")
+        bench_rc=${pipeline_status[0]}
+        tee_rc=${pipeline_status[1]}
+        set -e
+        if (( bench_rc == 124 )); then
+            _lab_die "benchmark exceeded the 6h limit; partial log kept at $(_lab_relative_path "$log_file")"
+        elif (( bench_rc != 0 )); then
+            _lab_die "benchmark failed; log kept at $(_lab_relative_path "$log_file")"
+        elif (( tee_rc != 0 )); then
+            _lab_die "could not write benchmark log: $(_lab_relative_path "$log_file")"
+        fi
+
+        mapfile -d '' reports < <(
+            find "$run_dir" -type f -name '*.md' ! -name '*_summary.md' -print0
+        )
+        (( ${#reports[@]} > 0 )) ||
+            _lab_die "tool-eval-bench succeeded but produced no native Markdown report"
+        (( ${#reports[@]} == 1 )) ||
+            _lab_die "benchmark profile '$profile' produced ${#reports[@]} reports; each profile must run one suite"
+        native_report=${reports[0]}
+        if grep -Fq 'No successful measurements recorded.' "$native_report"; then
+            _lab_die "benchmark completed without a successful measurement; native report kept at $(_lab_relative_path "$native_report")"
+        fi
+        run_id=$(sed -n 's/^- \*\*Run ID\*\*: `\([^`]*\)`.*/\1/p' "$native_report" | head -n 1)
+        [[ -n "$run_id" ]] || _lab_die "could not read run ID from native benchmark report"
+
+        export_path="$run_dir/tool-eval-export.json"
+        (
+            cd -- "$RAW_DIR"
+            tool-eval-bench export --format json -o "$export_path" >/dev/null
+        )
+        [[ -s "$export_path" ]] ||
+            _lab_die "tool-eval-bench export did not produce JSON after a successful run"
+
+        result_path=$(_lab_relative_path "$native_report")
+        _lab_append_index "$timestamp" "$NAME" "$hash" "$git_commit" "$ENGINE" \
+            "$MODEL" "$SOURCE" "$profile" "$run_id" "$result_path"
+        printf '==> recorded %s -> %s\n' "$run_id" "$result_path"
+    )
+}
+
+_lab_report() {
+    _lab_require_command python3
+    [[ -f "$REPORT_SCRIPT" ]] || _lab_die "report script not found: $REPORT_SCRIPT"
+    python3 "$REPORT_SCRIPT"
+}
+
+_lab_expect_args() {
+    local expected=$1
+    local actual=$2
+    (( actual == expected )) || {
+        _lab_usage >&2
+        exit 2
+    }
+}
+
+main() {
+    local command=${1:-}
+    case "$command" in
+        list)
+            _lab_expect_args 1 "$#"
+            _lab_list
+            ;;
+        show)
+            _lab_expect_args 2 "$#"
+            _lab_show "$2"
+            ;;
+        build|up|down)
+            _lab_expect_args 2 "$#"
+            _lab_run_action "$command" "$2"
+            ;;
+        status)
+            if (( $# == 1 )); then
+                _lab_list
+            elif (( $# == 2 )); then
+                _lab_status_one "$2"
+            else
+                _lab_usage >&2
+                exit 2
+            fi
+            ;;
+        bench)
+            if (( $# == 2 )); then
+                _lab_bench "$2" privacy-routing
+            elif (( $# == 3 )) && [[ "$3" == --hard ]]; then
+                _lab_bench "$2" tool-agent
+            elif (( $# == 4 )) && [[ "$3" == --profile ]]; then
+                _lab_bench "$2" "$4"
+            else
+                _lab_usage >&2
+                exit 2
+            fi
+            ;;
+        report)
+            _lab_expect_args 1 "$#"
+            _lab_report
+            ;;
+        help|-h|--help)
+            _lab_expect_args 1 "$#"
+            _lab_usage
+            ;;
+        '')
+            _lab_usage >&2
+            exit 2
+            ;;
+        *)
+            _lab_die "unknown command '$command'; run './lab --help'"
+            ;;
+    esac
+}
+
+main "$@"

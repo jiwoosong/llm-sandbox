@@ -1,0 +1,374 @@
+# Local LLM Recipe Sandbox
+
+- 목적: Local LLM serving 설정의 보관·실행·평가·비교
+- 관리 단위: `recipes/<name>`
+- 공통 명령: root `lab` CLI
+- Recipe 내부: Docker, SparkRun, source build, shell command 그대로 사용
+
+## 처음 설치
+
+### Host 환경
+
+| 용도 | 필요 항목 |
+|---|---|
+| `lab`, report | Linux/GNU userland, Bash 5+, `curl`, Git, `sha256sum`, Python 3.12+ |
+| Docker recipe | Docker daemon과 recipe가 요구하는 accelerator container runtime |
+| SparkRun recipe | `sparkrun`; cluster 사용 시 SSH/network setup |
+| Shell/source recipe | 해당 upstream compiler와 library |
+
+- Bundled Docker recipe: `linux/arm64` image와 NVIDIA `--gpus all` 사용
+- 다른 platform/runtime: 해당 환경에 맞는 recipe 추가 또는 수정
+- Docker 실행: 현재 사용자 권한 사용; `sudo ./lab` 사용 시 cache 경로와 파일 소유자 변경 가능
+- Serving engine와 CUDA/Python library: Docker image 내부에 포함
+
+### Python CLI
+
+- 관리 방식: [`uv tool install`](https://docs.astral.sh/uv/guides/tools/)
+- 선택 이유: `lab`이 PATH의 `tool-eval-bench`, `sparkrun` executable 직접 호출
+- Project venv, Conda, global `pip install`: 사용하지 않음
+- `uvx`: pytest와 cache 관리 같은 일회성 도구에만 사용
+
+```bash
+# uv가 없을 때
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+- Installer 완료 후: 새 shell을 열고 `uv --version` 확인
+
+```bash
+# Benchmark에 필요: 현재 검증된 revision
+uv tool install --python 3.12 \
+  'tool-eval-bench @ git+https://github.com/SeraphimSerapis/tool-eval-bench.git@573a3ec70ef68fbe9a01e25fa68859931914a579'
+
+# Speed profile에 필요
+uv tool install --python 3.12 'llama-benchy==0.4.0'
+
+# SparkRun recipe를 사용할 때만
+uv tool install --python 3.12 'sparkrun==0.3.4'
+
+uv tool update-shell
+```
+
+- `update-shell`이 PATH 변경을 안내하면 새 shell에서 계속 진행
+- 검증 버전: `tool-eval-bench 2.5.1.dev29+g573a3ec70`, `llama-benchy 0.4.0`, `sparkrun 0.3.4`
+- `llama-benchy`: `speed-interactive`, `speed-document`에서 사용
+- SparkRun cluster 설정: `sparkrun setup wizard`
+
+### 환경 변수
+
+- Token 또는 cache 경로 override가 있을 때만 설정
+
+```bash
+cp .env.example .env
+# .env 편집 후 현재 shell에 export
+set -a; source .env; set +a
+```
+
+| 변수 | 용도 |
+|---|---|
+| `HF_TOKEN` | gated/private model 접근 |
+| `HF_HOME` | Hugging Face cache 위치; absolute writable path 권장 |
+| `TOOL_EVAL_API_KEY` | 인증된 serving endpoint |
+
+- `.env`: Git ignore 대상, `lab` 자동 load 없음
+- 새 shell: 필요한 경우 다시 `source .env`
+
+### Lightweight 확인
+
+```bash
+bash --version
+python3 --version
+docker info                         # Docker recipe 사용 시
+nvidia-smi                          # 현재 bundled recipe 사용 시
+tool-eval-bench --version
+sparkrun --version                  # SparkRun recipe 사용 시
+
+./lab list
+bash -n ./lab
+uvx --from 'pytest==8.4.2' pytest -q
+```
+
+- 초기 확인 범위: image build, model download, accelerator workload 제외
+
+## Quick start
+
+### 1. Recipe 선택
+
+```bash
+./lab list
+NAME="your-recipe"
+
+./lab show "$NAME"
+```
+
+- `list`: 사용 가능한 recipe와 현재 상태 확인
+- `show`: model, engine, Host/Docker endpoint, recipe hash, 구성 파일 확인
+
+### 2. Build와 실행
+
+```bash
+./lab build "$NAME"
+./lab up "$NAME"
+./lab status "$NAME"
+
+# Docker starter처럼 container 이름이 recipe 이름과 같을 때
+docker logs -f "$NAME"
+```
+
+- `build`: recipe의 `build()` 호출; build가 필요 없는 recipe는 no-op
+- `up`: recipe의 `up()` 호출; build나 readiness 대기 미포함
+- `status`: custom `status()` 또는 OpenAI-compatible `/models` 확인
+- 모델 loading 중: `status` 실패 가능; log 확인 후 재실행
+- `docker logs`의 `Ctrl-C`: log follow만 종료, container는 계속 실행
+
+### API, Open WebUI, report 열기
+
+| 사용하는 위치 | 주소 |
+|---|---|
+| 같은 host의 terminal·API client | `./lab up`의 `Host API` |
+| Open WebUI 같은 Docker client | `Docker API` |
+| 다른 PC의 VS Code·browser | Host/Open WebUI/report port를 forward |
+
+```bash
+python3 -m http.server 8765 --bind 127.0.0.1 --directory results
+```
+
+- Report: `http://127.0.0.1:8765/report.html`
+- Local workstation·Remote SSH·Open WebUI 전체 절차: [모델 API, Open WebUI, report 열기](docs/access.md)
+
+### 3. Benchmark와 report
+
+```bash
+./lab bench "$NAME"                         # privacy routing 기본 검사
+./lab bench "$NAME" --profile tool-agent   # 전체 tool + Hard Mode
+./lab bench "$NAME" --profile instruction  # instruction following 표본
+./lab bench "$NAME" --profile reasoning    # reasoning 표본
+./lab bench "$NAME" --profile speed-interactive
+./lab bench "$NAME" --profile speed-document
+./lab report
+```
+
+```bash
+for PROFILE in \
+  privacy-routing \
+  tool-agent \
+  instruction \
+  reasoning \
+  speed-interactive \
+  speed-document
+do
+  ./lab bench "$NAME" --profile "$PROFILE" || break
+done
+
+./lab report
+```
+
+- 기본 검사: synthetic private/public routing 12문항
+- `--hard`: `--profile tool-agent`의 짧은 별칭
+- Profile: `bench/profiles/<name>.args`; 한 번에 한 suite만 실행
+- 모든 실행: 6시간 제한; 느린 모델을 고려한 overnight-size 표본
+- Lifecycle 자동 실행 없음: 필요한 `build`, `up`, `down`은 직접 실행
+- `report`: Overview, Capabilities, Speed, Runs 정적 HTML과 CSV 재생성
+- Report 생성: Python standard library만 사용; serving endpoint나 benchmark DB 불필요
+
+### 4. 종료와 재시작
+
+```bash
+# 종료
+./lab down "$NAME"
+
+# 실행 설정 변경 후 재시작 (별도 예시)
+./lab down "$NAME"
+./lab up "$NAME"
+
+# Rebuild 후 재시작 (별도 예시)
+./lab down "$NAME"
+./lab build "$NAME"
+./lab up "$NAME"
+```
+
+- `down`: recipe의 `down()` 호출
+- Bundled Docker starter: container 중지 후 삭제
+- SparkRun/source recipe: recipe에 작성된 upstream 종료 절차 사용
+- Image와 model cache: recipe별 image·mount 설정에 따라 유지 또는 별도 삭제
+- Storage 확인과 정리: 아래 section 참고
+
+## Storage와 cache 정리
+
+### `down` 이후 상태
+
+| 대상 | 상태 |
+|---|---|
+| RAM/VRAM의 KV·prefix·runtime cache | 해제 |
+| Bundled Docker container와 writable layer/log | 삭제 |
+| vLLM/SGLang Hugging Face weight cache | 유지 |
+| llama.cpp named volume의 GGUF | 유지 |
+| Docker recipe/upstream image와 build cache | 유지 |
+| `results/raw/` benchmark history | 유지 |
+
+### 사용량 확인
+
+```bash
+docker system df -v
+docker image ls --filter 'reference=lab/*'
+docker volume ls
+docker buildx du
+
+HF_CACHE_DIR="${HF_HOME:-$HOME/.cache/huggingface}"
+du -sh -- "$HF_CACHE_DIR" results/raw 2>/dev/null
+```
+
+### Hugging Face weight 삭제
+
+- 대상: vLLM/SGLang recipe의 host bind cache
+- 주의: 같은 model cache를 여러 recipe나 다른 project가 공유 가능
+- 순서: 관련 recipe `down` → cache 조회 → 선택한 model만 dry-run → 삭제
+
+```bash
+./lab down "$NAME"
+
+HF_REPO="model/ORG/MODEL"
+uvx --from huggingface_hub hf cache ls
+uvx --from huggingface_hub hf cache rm "$HF_REPO" --dry-run
+uvx --from huggingface_hub hf cache rm "$HF_REPO"
+```
+
+- Custom `HF_HOME`: `.env`를 load한 shell에서 실행
+- 전체 Hugging Face cache directory 직접 삭제: 권장하지 않음
+
+### Docker named volume 삭제
+
+- 대상: llama.cpp recipe 등 named volume에 weight를 저장하는 구성
+- Volume 이름: target `recipe.sh`의 `docker run -v`에서 확인
+- Bundled llama.cpp volume: target `recipe.sh`의 `CACHE_VOLUME` 확인
+
+```bash
+./lab down "$NAME"
+
+VOLUME="exact-volume-name"
+docker ps -a --filter "volume=$VOLUME"
+docker volume inspect "$VOLUME"
+docker volume rm "$VOLUME"
+```
+
+- `docker ps` 결과에 사용하는 container가 있으면 삭제 중단
+
+### Docker image와 build cache 삭제
+
+```bash
+./lab down "$NAME"
+
+# IMAGE="lab/$NAME" convention을 사용하는 recipe
+docker image rm "lab/$NAME"
+
+# 모든 Docker project가 공유하는 오래된 build cache
+docker builder prune --filter 'until=168h'
+```
+
+- Recipe image 삭제 후에도 공유 upstream layer 유지 가능
+- Build cache prune: repository 단위가 아닌 Docker daemon 전체 범위
+- `docker system prune -a --volumes`, blanket `docker volume prune`: 사용하지 않음
+
+### Benchmark 결과
+
+- `results/raw/`: cache가 아닌 `tool-eval-bench` native history
+- `results/index.jsonl`: recipe hash와 native result 연결
+- 실패하여 index에 기록되지 않은 directory: exact path 확인 후 선택 삭제
+- 선택한 run directory 삭제 후 `./lab report` 재실행
+- Native report가 없는 run: CSV와 HTML에서 자동 제외; catalog 행은 유지
+
+## Recipe 추가
+
+- 시작점: 가장 가까운 starter 복사
+- 이름: model family/version과 parameter 규모 포함. MoE는 total/active 규모도 포함 권장
+- 예: `qwen38-27b-sglang-nvfp4`, `qwen36-35b-a3b-vllm-nvfp4-mtp`, `qwen35-122b-a10b-vllm-int4fp8-dflash`
+
+```bash
+cp -r templates/docker recipes/my-recipe
+# 또는 templates/sparkrun, templates/shell
+```
+
+| 종류 | 수정할 파일 |
+|---|---|
+| Docker | `recipe.sh`, `Dockerfile` |
+| SparkRun | `recipe.sh`, `sparkrun.yaml` |
+| Shell/source | `recipe.sh`, `serve.sh` |
+
+- 필수 contract: `NAME`, `MODEL`, `ENGINE`, `BASE_URL`, `build()`, `up()`, `down()`
+- 권장 metadata: `SERVED_MODEL`, `SOURCE`; Docker client 주소가 있으면 `CONTAINER_BASE_URL`
+- Benchmark override: `BENCH_BACKEND`, `BENCH_TOKENIZER`
+
+```bash
+NAME=$(basename -- "$DIR")
+MODEL="org/model"
+ENGINE="engine-name"
+BASE_URL="http://127.0.0.1:8000/v1"
+
+SERVED_MODEL="served-name"   # 권장
+SOURCE="official"            # 권장
+CONTAINER_BASE_URL="http://$NAME:8000/v1"  # 선택
+BENCH_TOKENIZER="org/model"  # MODEL이 단순 Hugging Face ID가 아닐 때만
+
+build() { :; }
+up()    { ...; }
+down()  { ...; }
+```
+
+- `recipe.sh` source 시점: metadata와 함수 정의만 수행
+- 실제 작업: lifecycle 함수 안에 작성
+- Engine별 argument, image tag, build flag: recipe 내부에 보관
+- Docker: upstream `docker build/run/rm` 명령 사용
+- SparkRun: 기존 YAML과 `sparkrun run/stop` 사용
+- Shell/source: upstream build와 실행 script 사용
+- `status()`: 선택 사항
+- `status()` 미정의 시: `${BASE_URL}/models`에서 `SERVED_MODEL` 확인
+
+## Benchmark와 결과
+
+- Profile: [bench/profiles/](bench/profiles/)의 한 줄당 한 argument인 `*.args`
+- 역할 평가: `privacy-routing`, `tool-agent`, `instruction`, `reasoning`
+- 성능 평가: `speed-interactive`, `speed-document`, `spec`
+- 빠른 점검: `smoke`
+- Synthetic privacy pack: [bench/packs/privacy-routing-synthetic/](bench/packs/privacy-routing-synthetic/)
+- 실제 개인정보 sample: `bench/private/`에만 두고 commit하지 않음
+- 실행 순서: endpoint 확인 → `tool-eval-bench` 실행 → provenance 기록
+- 기록 항목: recipe 이름·content hash, engine, model, profile, Git commit, upstream run ID·result 경로
+
+```text
+results/raw/          tool-eval-bench native 결과
+results/index.jsonl  recipe와 tool-eval run을 연결하는 catalog
+results/comparison.csv  recipe hash별 역할·속도 비교 matrix
+results/runs.csv     전체 run과 metric
+results/throughput.csv  concurrency별 throughput sample
+results/report.html  모델별 overview matrix
+results/report-{capabilities,speed,runs}.html  상세 표·static SVG
+```
+
+- 한 행: 동일 recipe content hash의 한 configuration
+- Capability score: profile별로 유지; 임의 종합점수 생성 없음
+- Speed 대표값: 같은 hash/profile 반복 run의 중앙값
+- 빈 칸: 해당 profile 미측정
+- Raw run 폴더 삭제 후 `./lab report`: 비교표에서도 해당 run 제거
+- Metric 정의와 해석: [Benchmark Data](docs/benchmark-data.md)
+
+## 구조
+
+```text
+PROJECT.md
+AGENTS.md
+docs/index.md                        Project knowledge 진입점
+docs/{architecture,benchmark-data}.md
+docs/access.md                       Local·remote API, UI, report 접속
+docs/open-webui.md                   Docker 연결과 Open WebUI 운영
+docs/concepts/                       Quantization·MTP·serving memory 개념
+docs/dgx-spark/                      날짜별 platform·ecosystem snapshot
+docs/research/                       구현에 필요한 upstream/interface 조사
+lab
+recipes/<name>/recipe.sh
+templates/{docker,sparkrun,shell}/
+bench/profiles/*.args
+bench/packs/
+results/{raw,index.jsonl}
+scripts/report.py
+tests/
+```
