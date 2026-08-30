@@ -1,0 +1,11 @@
+# Bounded IFEval sample for slow local models.
+--ifeval-only
+--ifeval-limit
+40
+--parallel
+1
+--temperature
+0
+--seed
+42
+--no-live

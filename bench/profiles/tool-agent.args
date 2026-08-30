@@ -1,0 +1,9 @@
+# Complete public tool suite: 69 standard + 15 hard scenarios.
+--hardmode
+--parallel
+1
+--temperature
+0
+--seed
+42
+--no-live

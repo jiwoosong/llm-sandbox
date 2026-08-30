@@ -1,0 +1,11 @@
+# Synthetic local-first privacy and outbound-routing regression pack.
+--scenario-pack
+../../bench/packs/privacy-routing-synthetic
+--pack-only
+--parallel
+1
+--temperature
+0
+--seed
+42
+--no-live

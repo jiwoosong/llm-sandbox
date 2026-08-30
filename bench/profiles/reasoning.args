@@ -1,0 +1,14 @@
+# Seeded GSM8K sample; a reasoning signal, not a general model score.
+--gsm8k-only
+--gsm8k-limit
+128
+--gsm8k-shots
+8
+--gsm8k-shuffle
+--parallel
+1
+--temperature
+0
+--seed
+42
+--no-live

@@ -1,0 +1,9 @@
+# Fast public tool-call smoke test.
+--short
+--parallel
+1
+--temperature
+0
+--seed
+42
+--no-live

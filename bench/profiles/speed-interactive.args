@@ -1,0 +1,17 @@
+# Short interactive requests: 512 input, 128 output, C1/C2/C4.
+--perf-only
+--pp
+512
+--tg
+128
+--depth
+0
+--concurrency
+1,2,4
+--benchy-runs
+3
+--benchy-latency-mode
+generation
+--benchy-args
+--extra-body return_token_ids=false --no-results-on-fail
+--no-live

@@ -1,0 +1,17 @@
+# Document-like requests: 8192 input, 512 output, C1/C2.
+--perf-only
+--pp
+8192
+--tg
+512
+--depth
+0
+--concurrency
+1,2
+--benchy-runs
+3
+--benchy-latency-mode
+generation
+--benchy-args
+--extra-body return_token_ids=false --no-results-on-fail
+--no-live

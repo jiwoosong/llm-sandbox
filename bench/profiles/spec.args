@@ -1,0 +1,17 @@
+# Speculative-decoding effectiveness; compare with the matching no-spec recipe.
+--spec-bench
+--spec-method
+auto
+--spec-prompts
+filler,code,structured
+--pp
+512
+--tg
+128
+--depth
+0
+--temperature
+0
+--seed
+42
+--no-live
