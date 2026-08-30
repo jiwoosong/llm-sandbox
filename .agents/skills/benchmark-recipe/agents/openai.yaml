@@ -1,0 +1,4 @@
+interface:
+  display_name: "Benchmark Recipe"
+  short_description: "Benchmark a recipe and verify provenance"
+  default_prompt: "Use $benchmark-recipe to benchmark a ready recipe and verify its recorded provenance."

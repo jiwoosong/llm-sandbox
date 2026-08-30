@@ -1,0 +1,4 @@
+interface:
+  display_name: "Add Recipe"
+  short_description: "Add and validate a serving recipe"
+  default_prompt: "Use $add-recipe to add and validate a new serving recipe."
