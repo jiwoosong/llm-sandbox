@@ -1,0 +1,24 @@
+model: Qwen/Qwen3-1.7B
+runtime: sglang
+min_nodes: 1
+container: lmsysorg/sglang:latest-runtime
+
+metadata:
+  description: Local sandbox starter recipe
+  maintainer: local
+
+defaults:
+  port: 8000
+  host: 0.0.0.0
+  tensor_parallel: 1
+  gpu_memory_utilization: 0.3
+  served_model_name: qwen3-1.7b
+
+command: |
+  python3 -m sglang.launch_server \
+      --model-path {model} \
+      --served-model-name {served_model_name} \
+      --mem-fraction-static {gpu_memory_utilization} \
+      --tp-size {tensor_parallel} \
+      --host {host} \
+      --port {port}
