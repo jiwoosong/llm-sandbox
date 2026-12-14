@@ -16,7 +16,8 @@
 | SparkRun recipe | `sparkrun`; cluster 사용 시 SSH/network setup |
 | Shell/source recipe | 해당 upstream compiler와 library |
 
-- Bundled Docker recipe: `linux/arm64` image와 NVIDIA `--gpus all` 사용
+- DGX Spark Docker recipe: `linux/arm64` image와 NVIDIA `--gpus all` 사용
+- RTX 3090/4090 recipe: `linux/amd64`, GPU 한 대를 지정. [RTX 설치·OpenCode·Tailscale 안내](docs/rtx.md)
 - 다른 platform/runtime: 해당 환경에 맞는 recipe 추가 또는 수정
 - Docker 실행: 현재 사용자 권한 사용; `sudo ./lab` 사용 시 cache 경로와 파일 소유자 변경 가능
 - Serving engine와 CUDA/Python library: Docker image 내부에 포함
@@ -317,7 +318,7 @@ down()  { ...; }
 - `recipe.sh` source 시점: metadata와 함수 정의만 수행
 - 실제 작업: lifecycle 함수 안에 작성
 - Engine별 argument, image tag, build flag: recipe 내부에 보관
-- Docker: upstream `docker build/run/rm` 명령 사용
+- Docker: upstream `docker build/run/rm` 또는 Docker Compose 사용
 - SparkRun: 기존 YAML과 `sparkrun run/stop` 사용
 - Shell/source: upstream build와 실행 script 사용
 - `status()`: 선택 사항
