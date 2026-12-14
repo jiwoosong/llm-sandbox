@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sourcing is declarative; preparation, build, launch and benchmark remain separate.
 NAME="qwen4-35b-a3b-basalt-ampere-nvfp4-rtx3090"
-MODEL="jesdga/Qwen4-35B-A3B-Basalt"
+MODEL="unsloth/Qwen4-35B-A3B-GGUF"
 SERVED_MODEL="$NAME"
 ENGINE="basalt-ampere"
 # Pinned tool-eval-bench accepts a fixed label set; litellm uses its generic OpenAI adapter.
@@ -15,7 +15,10 @@ NETWORK="llm-sandbox"
 
 _basalt_docker() {
     local -a command=(docker)
-    [[ "${BASALT_DOCKER_SUDO:-0}" == 1 ]] && command=(sudo docker)
+    if [[ "${BASALT_DOCKER_SUDO:-0}" == 1 ]]; then
+        # Compose needs these values across sudo's environment reset.
+        command=(sudo --preserve-env=BASALT_MODEL_DIR,BASALT_KEY_FILE,BASALT_GPU,LOCAL_UID,LOCAL_GID docker)
+    fi
     "${command[@]}" "$@"
 }
 
@@ -35,7 +38,7 @@ build() {
 up() {
     local data_dir="${BASALT_DATA_DIR:-$HOME/.cache/llm-sandbox/basalt}"
     local capability
-    [[ -f "$data_dir/models/Qwen4-35B-A3B-NVFP4.basalt" && -s "$data_dir/api-key" ]] || {
+    [[ -f "$data_dir/models/Qwen4-35B-A3B-UD-IQ3_XXS.basalt" && -s "$data_dir/api-key" ]] || {
         printf 'Prepare explicitly first: python3 %s/prepare.py\n' "$DIR" >&2; return 1;
     }
     [[ "$(uname -m)" == x86_64 ]] || { printf 'This recipe requires an amd64 host\n' >&2; return 1; }

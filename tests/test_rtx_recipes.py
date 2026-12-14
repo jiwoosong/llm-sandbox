@@ -33,7 +33,8 @@ with open(os.environ['CALLS'],'a') as out:
     assert name in shown.stdout and not calls.exists()
     subprocess.run(['python3',str(recipe/'prepare.py'),'--clients-only'],env=env,check=True,capture_output=True,text=True)
     key=(cache/'api-key').read_bytes(); assert key and (cache/'api-key').stat().st_mode & 0o777 == 0o600
-    assert not (cache/'models/Qwen4-35B-A3B-NVFP4.basalt').exists()
+    model_filename = json.loads((recipe/'model.json').read_text())['filename']
+    assert not (cache/'models'/model_filename).exists()
     subprocess.run(['python3',str(recipe/'prepare.py'),'--clients-only'],env=env,check=True,capture_output=True,text=True)
     assert (cache/'api-key').read_bytes()==key
     client=json.loads((cache/'clients'/name/'opencode.json').read_text())
@@ -53,7 +54,7 @@ with open(os.environ['CALLS'],'a') as out:
     recorded=[json.loads(line) for line in calls.read_text().splitlines()]
     assert len(recorded)==1 and recorded[0]['args'][-2:]==['build','basalt']
     assert recorded[0]['models']==str(cache/'models')
-    (cache/'models').mkdir();(cache/'models/Qwen4-35B-A3B-NVFP4.basalt').write_text('prepared-model-stub')
+    (cache/'models').mkdir();(cache/'models'/model_filename).write_text('prepared-model-stub')
     calls.unlink(); started=lab('up'); assert started.returncode==0,started.stderr
     recorded=[json.loads(line)['args'] for line in calls.read_text().splitlines()]
     assert any(a[-3:]==['up','-d','--no-build'] for a in recorded)

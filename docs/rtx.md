@@ -15,7 +15,7 @@ timestamp: 2026-12-14
 | RTX 3090 (`sm_86`) | `qwen4-35b-a3b-basalt-ampere-nvfp4-rtx3090` | 18080 / 18081 |
 | RTX 4090 (`sm_89`) | `qwen4-35b-a3b-basalt-ada-nvfp4-rtx4090` | 18090 / 18091 |
 
-두 recipe는 동일한 Qwen4-35B-A3B NVFP4 pack(32.02GiB)을 공유한다. INT8 KV, 32K context, 동시 요청 1, VRAM 여유 2GiB, RAM 여유 8GiB, 300초 idle unload와 lazy load가 기본값이다. 5995WX에서 3090 한 대만 쓰는 경우에도 Ampere recipe를 선택한다. NUMA·CPU affinity를 임의로 고정하지 않는다. RAM 64GB 이상과 SSD 여유 60GB 이상을 권장하며, 실제 가용 RAM·GPU 점유량에 따라 성능과 가능한 context가 달라진다.
+RTX 3090은 Unsloth의 Qwen4-35B-A3B UD-IQ3_XXS GGUF를 Basalt 팩으로 변환해 사용한다. RTX 4090은 Qwen4-35B-A3B NVFP4 팩(32.02GiB)을 사용한다. 기존 RTX 3090 recipe 이름은 Docker 컨테이너와 API 모델 ID 호환성을 위해 유지한다. INT8 KV, 3090은 Hermes 호환을 위해 64K context, 4090은 32K context, 동시 요청 1, VRAM 여유 2GiB, RAM 여유 8GiB, 300초 idle unload와 lazy load가 기본값이다. 5995WX에서 3090 한 대만 쓰는 경우에도 Ampere recipe를 선택한다. NUMA·CPU affinity를 임의로 고정하지 않는다. RAM 64GB 이상과 SSD 여유 60GB 이상을 권장하며, 실제 가용 RAM·GPU 점유량에 따라 성능과 가능한 context가 달라진다.
 
 ## 1. Host 준비: 최초 한 번
 
@@ -37,7 +37,7 @@ Host script는 Docker가 없으면 공식 Ubuntu 저장소에서 설치하고, N
 
 ```bash
 export BASALT_DOCKER_SUDO=1
-export BASALT_GPU=0        # nvidia-smi에 표시되는 host GPU 번호. 한 대만 노출.
+export BASALT_GPU=0        # nvidia-smi에 표시되는 host GPU 번호 또는 UUID.
 # export BASALT_DATA_DIR=/absolute/path/on/nvme/basalt  # 선택; 기본 ~/.cache/llm-sandbox/basalt
 ```
 
@@ -47,15 +47,15 @@ Host GPU 번호와 관계없이 컨테이너 안의 엔진은 보이는 한 대�
 
 ```bash
 python3 "recipes/$NAME/prepare.py"
-# 같은 NVFP4 pack을 이미 보유했다면 다운로드 대신 checksum 검증 후 hard link/copy:
-# python3 "recipes/$NAME/prepare.py" --model-file /path/to/Qwen4-35B-A3B-NVFP4.basalt
+# 동일한 recipe에서 만든 검증된 팩을 재사용할 경우:
+# python3 "recipes/$NAME/prepare.py" --model-file /path/to/model.basalt
 
 export TOOL_EVAL_API_KEY="$(cat "${BASALT_DATA_DIR:-$HOME/.cache/llm-sandbox/basalt}/api-key")"
 ```
 
-모델 revision·size·SHA-256은 recipe의 `model.json`에 고정된다. 다운로드는 `.part`에서 재개하고 검증 후 확정한다. 키는 새로 생성하여 mode 0600으로 보관하며 재실행 시 유지한다. 이미 `TOOL_EVAL_API_KEY`를 설정한 경우 같은 값을 쓰고, 기존 파일과 다르면 덮어쓰지 않는다. 키 값은 Git·로그에 남기지 않는다.
+3090에서 처음 변환하려면 `python3`에서 NumPy를 사용할 수 있어야 한다. 입력 revision과 SHA-256, 팩 크기와 SHA-256은 recipe의 `model.json`에 고정된다. 다운로드는 `.part`에서 재개하고 검증 후 확정한다. 키는 새로 생성하여 mode 0600으로 보관하며 재실행 시 유지한다. 이미 `TOOL_EVAL_API_KEY`를 설정한 경우 같은 값을 쓰고, 기존 파일과 다르면 덮어쓰지 않는다. 키 값은 Git·로그에 남기지 않는다.
 
-준비 파일은 recipe 밖의 cache에 생성하므로 `lab show`의 content hash가 다운로드·키 생성에 따라 변하지 않는다. Runtime config와 software pin은 모두 recipe 안에 둔다. `BASALT_DATA_DIR`는 두 recipe가 같은 모델과 키를 공유할 때 같은 경로로 설정한다.
+준비 파일은 recipe 밖의 cache에 생성하므로 `lab show`의 content hash가 다운로드·키 생성에 따라 변하지 않는다. Runtime config와 software pin은 모두 recipe 안에 둔다. `BASALT_DATA_DIR`는 두 recipe가 같은 캐시 디렉터리와 키를 사용할 때 같은 경로로 설정한다.
 
 ## 3. Build / up / bench / down
 
@@ -111,8 +111,34 @@ python3 "recipes/$NAME/prepare.py" --clients-only --tailscale-dns your-pc.your-t
 
 Funnel은 활성화하지 않는다. 두 host port는 loopback이며, tailnet에는 Nginx가 허용한 model list·chat completions·responses만 제공한다. `/v1/unload` 등 관리 route는 404이다. 같은 host에서 둘 다 공유하려면 각자 다른 Serve 경로/포트를 정한다. 생성된 `opencode-remote.json`의 provider와 새 host의 키를 본인 원격 client에 적용한다. 원격 template은 `{env:LOCAL_QWEN_API_KEY}`를 사용한다.
 
+## 5995WX와 RTX 3090에서 CPU와 RAM 사용
+
+3090은 `ple-io: ram`으로 n-gram 테이블 약 11GiB를 모델 로드 시 RAM에 올린다. RAM이 부족하면 `basalt_config.json`에서 `ple-io`를 `direct`로 바꾸고 엔진을 재시작한다. CPU 워커와 GPU 전문가 캐시 크기는 Basalt가 자동으로 정한다. 5995WX의 자동 워커 수는 63개이며 실제로 바쁜 코어 수는 요청마다 달라진다.
+
+64K 설정에서 모델을 예열한 뒤 짧은 Python 설명 요청으로 512토큰씩 4회 생성했다. 아래 값은 첫 토큰 대기를 포함한 전체 요청 시간의 중앙값이다. 온도는 0, reasoning은 off로 설정했다. 다른 작업의 GPU 사용량과 캐시 상태에 따라 차이가 날 수 있다.
+
+| n-gram 테이블 | GPU 전문가 캐시 | 512토큰 응답 시간 |
+|---|---|---|
+| SSD 직접 읽기 | 자동 | 4.08초 |
+| RAM | 자동 | 3.89초 |
+| RAM | 8,192개 | 4.48초 |
+
+CPU 분담을 재현하려면 3090 모델 항목에 `"expert-cache": 8192`를 추가하고 엔진을 재시작한다. 자동으로 돌아가려면 이 항목을 제거하고 재시작한다.
+
+## 같은 PC의 다른 계정에서 시작·종료
+
+RTX 3090에서 서비스 소유 계정이 `./lab up "$NAME"`으로 컨테이너를 만든 뒤에는, 같은 PC의 sudo 권한이 있는 계정에서 Docker로 그 컨테이너를 시작하거나 정지할 수 있다. 두 계정은 하나의 서버를 제어하므로 한 쪽에서 정지하면 진행 중인 추론도 종료된다.
+
+```bash
+name=qwen4-35b-a3b-basalt-ampere-nvfp4-rtx3090
+sudo docker start "${name}-engine" "$name"
+sudo docker stop "$name" "${name}-engine"
+```
+
+`docker stop`은 컨테이너를 보존한다. `lab down`으로 제거한 뒤에는 서비스 소유 계정에서 `lab up`으로 다시 생성한다.
+
 ## 검증 범위
 
-Lightweight parser/lifecycle/client tests를 포함했다. 공식 engine binary의 flag/config parser, Ampere mock server + 실제 Nginx의 인증·route 제한·SSE, OpenCode 전용 설정 로딩은 별도 임시 환경에서 확인했다. **이 저장소에 통합한 Docker GPU boot·3090 실기 추론·benchmark는 아직 수행하지 않았다.** 기존 4090 native 실행의 속도 수치를 이 recipe의 측정치로 취급하지 않는다.
+Lightweight parser/lifecycle/client tests를 포함했다. 공식 engine binary의 flag/config parser, Ampere mock server + 실제 Nginx의 인증·route 제한·SSE, OpenCode 전용 설정 로딩은 별도 임시 환경에서 확인했다. RTX 3090 24 GiB와 Threadripper PRO 5995WX에서 Docker GPU 실행, 새 모델의 섹션·텐서 검증, 인증된 한국어 스트리밍 추론을 확인했다. 짧은 추론 직후 GPU 전체 사용량은 18,606 MiB였다. 처리량과 장문 컨텍스트는 별도 benchmark가 필요하다.
 
 [버전별 조사·출처·재검증 조건](research/rtx-basalt.md).

@@ -3,12 +3,12 @@
   "models": [
     {
       "alias": "qwen4-35b-a3b-basalt-ampere-nvfp4-rtx3090",
-      "model": "/models/Qwen4-35B-A3B-NVFP4.basalt",
+      "model": "/models/Qwen4-35B-A3B-UD-IQ3_XXS.basalt",
       "gpu": "0",
       "kv": "int8",
-      "max-context": 32768,
+      "max-context": 65536,
       "max-running": 1,
-      "ple-io": "direct",
+      "ple-io": "ram",
       "vram-reserve-mib": 2048,
       "ram-reserve-mib": 8192,
       "idle-unload": 300

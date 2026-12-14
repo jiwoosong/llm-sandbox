@@ -8,6 +8,7 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 
@@ -36,7 +37,7 @@ def download(url, path, digest):
     partial.replace(path)
 
 def client_config(base_url, key, name, context):
-    model = {'modelID': name, 'name': 'Qwen4-35B-A3B NVFP4',
+    model = {'modelID': name, 'name': 'Qwen4-35B-A3B UD-IQ3_XXS',
         'capabilities': {'tools': True, 'reasoning': {'supported': True}, 'input': ['text'], 'output': ['text']},
         'compatibility': {'reasoningField': 'reasoning_content', 'maxTokensField': 'max_tokens'},
         'body': {'reasoning_effort': 'high', 'top_k': 20},
@@ -45,6 +46,29 @@ def client_config(base_url, key, name, context):
     return {'$schema': 'https://opencode.ai/config.json', 'model': 'basalt/qwen4',
         'providers': {'basalt': {'name': name, 'package': '@opencode/ai/providers/openai-compatible',
             'settings': {'baseURL': base_url, 'apiKey': key}, 'models': {'qwen4': model}}}}
+
+def convert_model(root, lock, model):
+    downloads = root / 'downloads/qwen4-ud-iq3-xxs'
+    source = 'https://huggingface.co/' + lock['repo'] + '/resolve/' + lock['revision'] + '/UD-IQ3_XXS/'
+    shards = lock['shards']
+    for filename, digest in shards.items():
+        download(source + filename, downloads / filename, digest)
+
+    converter = lock['converter']
+    archive = downloads / 'Basalt-Ampere.tar.gz'
+    download('https://codeload.github.com/dunkman/Basalt-Ampere/tar.gz/refs/tags/' + converter['tag'],
+             archive, converter['sha256'])
+    with tempfile.TemporaryDirectory(prefix='.qwen4-build-', dir=model.parent) as directory:
+        work = Path(directory)
+        with tarfile.open(archive) as tar:
+            tar.extractall(work, filter='data')
+        script = next(work.glob('Basalt-Ampere-*/tools/convert/convert.py'))
+        output = work / model.name
+        shard = downloads / next(iter(shards))
+        subprocess.run([sys.executable, str(script), '--gguf', str(shard), '--compat-bf16',
+                        '--no-vision', '--out', str(output)], check=True)
+        verify(output, lock['sha256'])
+        output.replace(model)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -86,7 +110,10 @@ def main():
                         temporary.unlink(missing_ok=True)
                         raise
                 temporary.replace(model)
-        download('https://huggingface.co/' + lock['repo'] + '/resolve/' + lock['revision'] + '/' + lock['filename'], model, lock['sha256'])
+        if not model.exists():
+            convert_model(root, lock, model)
+        else:
+            verify(model, lock['sha256'])
         if model.stat().st_size != lock['size']:
             raise ValueError('Unexpected model size')
     name = config['models'][0]['alias']; context = config['models'][0]['max-context']
