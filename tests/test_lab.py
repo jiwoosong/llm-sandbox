@@ -778,3 +778,12 @@ def test_report_parses_ifeval_plugin_result(sandbox: Path) -> None:
     capabilities = (html_path.parent / "report-capabilities.html").read_text(encoding="utf-8")
     assert "ifeval-recipe@def456" in capabilities
     assert "81.5" in capabilities
+
+
+def test_unsupported_logs_do_not_start_recipe(sandbox: Path) -> None:
+    write_recipe(sandbox, "actions", actions_log=True)
+    action_log = sandbox / "actions.log"
+    for flag in ("--logs", "--follow", "--unknown"):
+        result = run_lab(sandbox, "up", "actions", flag, env={"ACTION_LOG": str(action_log)})
+        assert result.returncode != 0
+        assert not action_log.exists()

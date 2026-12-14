@@ -18,15 +18,27 @@ def test_rtx_prepare_compose_and_explicit_lifecycle(tmp_path, name):
     docker = tools / 'docker'
     docker.write_text('''#!/usr/bin/env python3
 import json,os,sys
+if sys.argv[1:] == ['context', 'show']:
+ print('default')
+ sys.exit(0)
 with open(os.environ['CALLS'],'a') as out:
  out.write(json.dumps({'args':sys.argv[1:],'models':os.environ.get('BASALT_MODEL_DIR'),'key':os.environ.get('BASALT_KEY_FILE')})+'\\n')
 ''')
     docker.chmod(0o755)
+    sudo = tools / 'sudo'
+    sudo.write_text("""#!/bin/bash
+[[ $1 == --preserve-env=* && $2 == docker ]] || exit 1
+echo sudo >> "$CALLS.sudo"
+shift
+exec "$@"
+""")
+    sudo.chmod(0o755)
     smi = tools / 'nvidia-smi'
     smi.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$TEST_CAP"\n'); smi.chmod(0o755)
     env = os.environ.copy(); env.update(PATH=str(tools)+os.pathsep+env['PATH'], CALLS=str(calls), BASALT_DATA_DIR=str(cache),
         BASALT_GPU='2', TEST_CAP='8.6' if name.endswith('3090') else '8.9')
     env.pop('TOOL_EVAL_API_KEY', None); env.pop('BASALT_DOCKER_SUDO', None)
+    env.pop('DOCKER_CONTEXT', None); env.pop('DOCKER_HOST', None)
     def lab(action):
         return subprocess.run([str(ROOT/'lab'),action,name],env=env,text=True,capture_output=True)
     shown=lab('show'); assert shown.returncode==0, shown.stderr
@@ -66,3 +78,50 @@ with open(os.environ['CALLS'],'a') as out:
     calls.unlink();env['TEST_CAP']='9.0';wrong_gpu=lab('up')
     assert wrong_gpu.returncode!=0 and 'Expected compute capability' in wrong_gpu.stderr
     assert not calls.exists()
+
+    if name.endswith('3090'):
+        sudo_calls = tmp_path / 'docker.jsonl.sudo'
+        sock = Path('/var/run/docker.sock')
+        assert sudo_calls.exists() == (sock.is_socket() and not os.access(sock, os.W_OK))
+        for override, expected in [({'BASALT_DOCKER_SUDO':'1'}, True),
+                                   ({'BASALT_DOCKER_SUDO':'0'}, False),
+                                   ({'DOCKER_CONTEXT':'remote'}, False),
+                                   ({'DOCKER_HOST':'unix:///tmp/custom.sock'}, False)]:
+            sudo_calls.unlink(missing_ok=True)
+            result = subprocess.run([str(ROOT/'lab'),'build',name],env=env | override,capture_output=True)
+            assert result.returncode == 0, result.stderr
+            assert sudo_calls.exists() == expected
+
+        env['TEST_CAP'] = '8.6'
+        for action, flag in [('up', '--logs'), ('up', '--follow'), ('logs', ''), ('logs', '--follow')]:
+            calls.unlink(missing_ok=True)
+            args = [str(ROOT/'lab'), action, name]
+            result = subprocess.run(args + ([flag] if flag else []), env=env, capture_output=True)
+            assert result.returncode == 0, result.stderr
+            commands = [json.loads(line)['args'] for line in calls.read_text().splitlines()]
+            assert commands[-2][-2:] == ['ps', '--all']
+            expected = ['logs', '--tail', '100'] + (['--follow'] if flag == '--follow' else [])
+            assert commands[-1][-len(expected):] == expected
+            if action == 'logs':
+                assert len(commands) == 2
+            else:
+                assert commands[-3][-3:] == ['up', '-d', '--no-build']
+
+
+def test_3090_guide_checks_files_without_exposing_key(tmp_path):
+    env = dict(os.environ, BASALT_DATA_DIR=str(tmp_path), PATH='/usr/bin:/bin')
+    def guide():
+        return subprocess.run([str(ROOT/'lab'), 'guide'], env=env, text=True,
+                              capture_output=True, check=True).stdout
+
+    initial = guide()
+    assert '1번' in initial and 'prepare.py' in initial
+    assert not list(tmp_path.iterdir())
+    (tmp_path/'api-key').write_text('private-test-value')
+    (tmp_path/'models').mkdir()
+    model = json.loads((ROOT/'recipes'/RECIPES[0]/'model.json').read_text())
+    (tmp_path/'models'/model['filename']).write_text('model')
+    ready = guide()
+    assert '2번부터' in ready and 'private-test-value' not in ready
+    assert 'NAME=' + RECIPES[0] in ready
+    assert './lab up "$NAME" --follow' in ready and './lab down "$NAME"' in ready

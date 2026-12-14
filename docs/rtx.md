@@ -17,6 +17,8 @@ timestamp: 2026-12-14
 
 RTX 3090은 Unsloth의 Qwen4-35B-A3B UD-IQ3_XXS GGUF를 Basalt 팩으로 변환해 사용한다. RTX 4090은 Qwen4-35B-A3B NVFP4 팩(32.02GiB)을 사용한다. 기존 RTX 3090 recipe 이름은 Docker 컨테이너와 API 모델 ID 호환성을 위해 유지한다. INT8 KV, 3090은 Hermes 호환을 위해 64K context, 4090은 32K context, 동시 요청 1, VRAM 여유 2GiB, RAM 여유 8GiB, 300초 idle unload와 lazy load가 기본값이다. 5995WX에서 3090 한 대만 쓰는 경우에도 Ampere recipe를 선택한다. NUMA·CPU affinity를 임의로 고정하지 않는다. RAM 64GB 이상과 SSD 여유 60GB 이상을 권장하며, 실제 가용 RAM·GPU 점유량에 따라 성능과 가능한 context가 달라진다.
 
+RTX 3090에서 실행 순서가 기억나지 않으면 저장소 루트에서 `./lab guide`를 실행한다. 모델과 키 파일의 존재 여부만 확인하며 Docker를 실행하거나 모델을 다운로드하지 않는다.
+
 ## 1. Host 준비: 최초 한 번
 
 Ubuntu 24.04+ x86_64, Python 3.12+, 정상 동작하는 NVIDIA 드라이버 **580 이상**이 기준이다. 드라이버 설치·업그레이드는 GPU 작업이 없는 때 수행하고 재부팅한다. CUDA는 컨테이너에 포함되므로 host CUDA Toolkit이나 compiler는 필요 없다.
@@ -33,10 +35,10 @@ bash "recipes/$NAME/setup-host.sh"
 
 Host script는 Docker가 없으면 공식 Ubuntu 저장소에서 설치하고, NVIDIA Container Toolkit 1.20.2-1을 설정한다. 다른 컨테이너가 실행 중이면 Docker 재시작 전에 중단하고 안내한다. 다른 배포판은 [Docker](https://docs.docker.com/engine/install/)와 [NVIDIA Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)을 직접 구성한다. 드라이버가 없으면 먼저 `sudo ubuntu-drivers install`과 재부팅을 수행한다.
 
-현재 사용자가 Docker에 접근하지 못하면 Docker 명령에만 sudo를 적용한다. **`sudo ./lab`을 실행하지 않는다.**
+RTX 3090 레시피는 기본 로컬 Docker 소켓에 쓰기 권한이 없으면 Docker 명령에만 자동으로 sudo를 적용한다. 별도 Docker 호스트나 컨텍스트를 지정하면 자동 전환하지 않는다. **`sudo ./lab`을 실행하지 않는다.**
 
 ```bash
-export BASALT_DOCKER_SUDO=1
+# export BASALT_DOCKER_SUDO=1  # 직접 지정할 때 사용 (4090에서 sudo가 필요하면 설정). 0은 자동 전환 해제.
 export BASALT_GPU=0        # nvidia-smi에 표시되는 host GPU 번호 또는 UUID.
 # export BASALT_DATA_DIR=/absolute/path/on/nvme/basalt  # 선택; 기본 ~/.cache/llm-sandbox/basalt
 ```
@@ -63,6 +65,10 @@ export TOOL_EVAL_API_KEY="$(cat "${BASALT_DATA_DIR:-$HOME/.cache/llm-sandbox/bas
 ./lab show "$NAME"
 ./lab build "$NAME"       # amd64 이미지 빌드. 가중치 다운로드나 서버 실행 없음.
 ./lab up "$NAME"          # 준비된 모델/이미지 사용. build·benchmark 자동 실행 없음.
+# RTX 3090에서 기동과 함께 상태 및 서비스별 최근 100줄을 보려면 위 up 대신 실행한다.
+# ./lab up "$NAME" --logs
+# ./lab up "$NAME" --follow   # 실시간 로그 보기. Ctrl+C로 로그만 종료한다.
+# ./lab logs "$NAME"          # 재기동 없이 상태 및 로그 확인. --follow도 가능하다.
 ./lab status "$NAME"      # 처음에는 server metadata 준비 상태. 첫 추론이 모델을 로드.
 
 ./lab bench "$NAME" --profile smoke

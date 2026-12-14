@@ -138,6 +138,10 @@ def main():
     print('Prepared client config:', clients / 'opencode.json')
     print('Export TOOL_EVAL_API_KEY from this file before lab status/bench:', key_file)
     print('Model directory:', root / 'models')
+    if not args.clients_only:
+        print(f'이미지가 없으면 먼저 실행하세요.  ./lab build {DIR.name}')
+        print(f'서버 시작  ./lab up {DIR.name} --follow')
+        print('전체 순서  ./lab guide')
 
 if __name__ == '__main__':
     main()

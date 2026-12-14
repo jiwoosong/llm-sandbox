@@ -14,16 +14,21 @@ _lab_usage() {
 Local LLM Recipe Sandbox
 
 Usage:
+  ./lab guide              RTX 3090 실행 순서와 현재 준비 상태
   ./lab list
   ./lab show <recipe>
   ./lab build <recipe>
-  ./lab up <recipe>
+  ./lab up <recipe> [--logs | --follow]
+  ./lab logs <recipe> [--follow]   (recipes with Docker log support)
   ./lab down <recipe>
   ./lab status [recipe]
   ./lab bench <recipe> [--hard | --profile <name>]
   ./lab report
 
-Lifecycle steps are independent. Run build, up, bench, and down explicitly.
+처음이라면 ./lab show <recipe>로 설정을 확인하고 해당 레시피의 준비 과정을 마치세요.
+처음 실행    build → up → status → 필요할 때 bench → down
+다시 실행    up → status → down
+RTX 3090은 ./lab guide에서 복사할 수 있는 명령을 확인하세요.
 EOF
 }
 
@@ -74,7 +79,7 @@ _lab_load_recipe() {
     DIR=$(_lab_resolve_recipe_dir "$requested")
     unset NAME MODEL ENGINE BASE_URL CONTAINER_BASE_URL SERVED_MODEL SOURCE BENCH_BACKEND
     unset BENCH_TOKENIZER
-    unset -f build up down status 2>/dev/null || true
+    unset -f build up down status recipe_guide docker_logs 2>/dev/null || true
 
     # recipe.sh is trusted, repository-owned code. It must be declarative when sourced.
     # shellcheck source=/dev/null
@@ -233,6 +238,13 @@ _lab_run_action() {
     local recipe=$2
     (
         _lab_load_recipe "$recipe"
+        if [[ "$action" == logs || -n "${3:-}" ]]; then
+            declare -F docker_logs >/dev/null || _lab_die "recipe '$NAME' does not support Docker logs"
+        fi
+        if [[ "$action" == logs ]]; then
+            docker_logs "${3:-}"
+            exit
+        fi
         printf '==> %s %s\n' "$action" "$NAME"
         "$action"
         if [[ "$action" == up ]]; then
@@ -241,6 +253,13 @@ _lab_run_action() {
                 printf '    Docker API:    %s\n' "$CONTAINER_BASE_URL"
             fi
             printf '    Readiness:     ./lab status %s\n' "$NAME"
+            if declare -F docker_logs >/dev/null; then
+                printf '    실시간 로그     ./lab logs %s --follow\n' "$NAME"
+                printf '    서버 종료       ./lab down %s\n' "$NAME"
+            fi
+            if [[ -n "${3:-}" ]]; then
+                docker_logs "$3"
+            fi
         fi
     )
 }
@@ -438,6 +457,11 @@ _lab_expect_args() {
 main() {
     local command=${1:-}
     case "$command" in
+        guide)
+            _lab_expect_args 1 "$#"
+            _lab_load_recipe qwen4-35b-a3b-basalt-ampere-nvfp4-rtx3090
+            recipe_guide
+            ;;
         list)
             _lab_expect_args 1 "$#"
             _lab_list
@@ -446,7 +470,17 @@ main() {
             _lab_expect_args 2 "$#"
             _lab_show "$2"
             ;;
-        build|up|down)
+        up|logs)
+            if (( $# == 2 )); then
+                _lab_run_action "$command" "$2"
+            elif (( $# == 3 )) && [[ "$3" == --follow || ( "$command" == up && "$3" == --logs ) ]]; then
+                _lab_run_action "$command" "$2" "$3"
+            else
+                _lab_usage >&2
+                exit 2
+            fi
+            ;;
+        build|down)
             _lab_expect_args 2 "$#"
             _lab_run_action "$command" "$2"
             ;;
