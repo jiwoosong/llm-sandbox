@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "alias": "qwen4-35b-a3b-basalt-ada-nvfp4-rtx4090",
+      "model": "/models/Qwen4-35B-A3B-NVFP4.basalt",
+      "gpu": "0",
+      "kv": "int8",
+      "max-context": 32768,
+      "max-running": 1,
+      "ple-io": "direct",
+      "vram-reserve-mib": 2048,
+      "ram-reserve-mib": 8192,
+      "idle-unload": 300
+    }
+  ],
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8080,
+    "lazy": true,
+    "web-host": "0.0.0.0",
+    "web-port": 8081,
+    "max-loaded-models": 1
+  }
+}

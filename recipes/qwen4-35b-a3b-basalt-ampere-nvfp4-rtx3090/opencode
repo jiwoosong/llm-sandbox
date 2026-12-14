@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Route normal OpenCode launches to project or temporary working folders."""
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from zoneinfo import ZoneInfo
+
+DIR = Path(__file__).resolve().parent
+CACHE = Path(os.environ.get("BASALT_DATA_DIR", str(Path.home() / ".cache/llm-sandbox/basalt"))).expanduser().resolve()
+ROOT = Path(os.environ.get("OPENCODE_WORKSPACE", str(Path.home() / "Desktop/Projects/OPENCODE"))).expanduser().resolve()
+REAL = CACHE / "tools/opencode-v2.5.1/opencode"
+COMMANDS = set("upgrade update uninstall acp api debug auth mcp plugin models stats mini run session service reload machine pair serve".split())
+VALUE_FLAGS = {"--server", "--session", "-s", "--prompt", "-p", "--model", "-m", "--agent", "--log-level", "--completions"}
+USAGE = """Workspace commands:
+  opencode                          projects/default (or the current workspace)
+  opencode project NAME [options]    create/reuse projects/NAME
+  opencode temp [LABEL] [options]    create a new sessions/date-LABEL-* folder
+  opencode /explicit/path            open that directory normally
+  opencode workspace-help            show this help
+"""
+
+
+def child_directory(root, group, name):
+    if not name or name.strip() != name or name in {".", ".."} or name.startswith("-") or not name.isprintable() or any(c in name for c in "/\\"):
+        raise ValueError("Use a single folder name, without slashes or '..'.")
+    root = root.resolve()
+    base = (root / group).resolve()
+    target = (base / name).resolve()
+    if not base.is_relative_to(root) or target == base or not target.is_relative_to(base):
+        raise ValueError("Workspace folder resolves outside the configured root.")
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def first_positional(args):
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            return args[i + 1] if i + 1 < len(args) else None
+        if arg in VALUE_FLAGS:
+            i += 2
+        elif arg.startswith("-"):
+            i += 1
+        else:
+            return arg
+    return None
+
+
+def launch_plan(args, cwd, root=ROOT):
+    args = list(args)
+    if args and args[0] == "project":
+        if len(args) < 2:
+            raise ValueError("Project name required. Example: opencode project my-app")
+        return child_directory(root, "projects", args[1]), args[2:]
+    if args and args[0] == "temp":
+        args.pop(0)
+        label = args.pop(0) if args and not args[0].startswith("-") and args[0] not in COMMANDS else "session"
+        # Validate the label without creating a permanent placeholder folder.
+        if not label or label.strip() != label or label in {".", ".."} or not label.isprintable() or any(c in label for c in "/\\"):
+            raise ValueError("Invalid temporary session label.")
+        base = root.resolve() / "sessions"
+        if not base.resolve().is_relative_to(root.resolve()):
+            raise ValueError("Session folder resolves outside the configured root.")
+        base.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y%m%d-%H%M%S")
+        return Path(tempfile.mkdtemp(prefix=f"{stamp}-{label}-", dir=base)), args
+    if args and args[0] in {"--help", "-h", "--version", "-v", "--completions"}:
+        return cwd, args
+    first = first_positional(args)
+    if first is not None and first not in {"run", "mini"}:
+        return cwd, args  # Native maintenance commands and explicit directories.
+    cwd = cwd.resolve()
+    for group in ("projects", "sessions"):
+        base = (root / group).resolve()
+        if cwd != base and cwd.is_relative_to(base):
+            return cwd, args
+    return child_directory(root, "projects", "default"), args
+
+
+if __name__ == "__main__":
+    name = json.loads((DIR / "basalt_config.json").read_text())["models"][0]["alias"]
+    client_config = CACHE / "clients" / name / "opencode.json"
+    if not REAL.is_file() or not client_config.is_file():
+        sys.exit("Prepare first: python3 " + str(DIR / "prepare.py") + " --clients-only --opencode")
+    os.environ["OPENCODE_CONFIG"] = str(client_config)
+    os.environ.setdefault("OPENCODE_CLI_CONFIG_CONTENT", '{"session":{"new_location":"inherit"},"tabs":{"scope":"cwd"}}')
+    if sys.argv[1:] == ["workspace-help"]:
+        print(USAGE)
+        sys.exit(0)
+    try:
+        directory, args = launch_plan(sys.argv[1:], Path.cwd())
+        first = first_positional(args)
+        uses_ui = first not in COMMANDS or first in {"run", "mini"}
+        has_server = any(arg in {"--standalone", "--server"} or arg.startswith("--server=") for arg in args)
+        if uses_ui and not has_server and not any(arg in {"--help", "-h", "--version", "-v", "--completions"} for arg in args):
+            args.insert(args.index("--") if "--" in args else len(args), "--standalone")
+        if directory != Path.cwd():
+            print("OpenCode workspace:", directory, file=sys.stderr, flush=True)
+        os.chdir(directory)
+        os.execv(REAL, [str(REAL), *args])
+    except (OSError, ValueError) as exc:
+        sys.exit(str(exc))

@@ -1,6 +1,6 @@
 # PROJECT
 
-Last reviewed: 2026-08-27
+Last reviewed: 2026-12-14
 
 ## Human Brief
 
@@ -45,6 +45,7 @@ Last reviewed: 2026-08-27
 
 ### Decisions
 
+- [accepted] DGX Spark ARM64와 RTX 3090/4090 amd64를 hardware-specific recipe로 구분하고 동일한 `lab` lifecycle로 운영
 - [accepted] Recipe가 engine semantics와 lifecycle 구현을 소유
 - [accepted] `lab`은 discovery, dispatch, readiness, hashing, benchmark 연결만 담당
 - [accepted] Lifecycle command는 자동으로 결합하지 않음
@@ -68,6 +69,7 @@ Last reviewed: 2026-08-27
 
 ### Current State
 
+- RTX 3090 Basalt-Ampere / RTX 4090 Basalt-Ada Qwen4-35B-A3B NVFP4 recipe 추가; Docker GPU boot·runtime benchmark 대기
 - Lifecycle CLI, recipe contract, templates, 역할별 benchmark profile 구현 완료
 - Recipe content hash별 모델 matrix와 Capabilities·Speed·Runs static report 구현 완료
 - 이전 benchmark artifacts를 비우고 새 profile contract로 결과 catalog 초기화
