@@ -1,0 +1,141 @@
+---
+type: Guide
+title: Muse Glimmer 1.5 on RTX 3090 and 4090
+description: Official INT4 weights, pinned glimmer-turbo build and one-GPU DFlash2 serving.
+tags: [muse-glimmer, rtx, llama.cpp, dflash2, glimmer-turbo]
+timestamp: 2026-12-21
+---
+
+# Muse Glimmer 1.5 / RTX
+
+| GPU | Recipe | Host API | CUDA build |
+|---|---|---|---|
+| RTX 3090 | `muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx3090` | `http://127.0.0.1:18100/v1` | `86-real` |
+| RTX 4090 | `muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx4090` | `http://127.0.0.1:18110/v1` | `89-real` |
+
+두 recipe는 Muse Glimmer **1.5 30B**의 공식 INT4-Q4_K 본체와 INT4 DFlash2를 사용한다. GPU 한 대에서 model + draft를 모두 offload한다. 기본 profile은 text/tool use, 64K context, Q8_0 KV, 한 slot, batch 1536, draft 최대 15 tokens, adaptive draft tree 최대 32 rows다. upstream의 3090 전용 compact INT4·fused kernels·draft-tree 경로를 사용하며 4090은 native Ada 코드로 빌드한다.
+
+**여기서 최적화는 해당 fast path와 GPU별 native build를 뜻한다. 4090의 실측 최적값이나 두 GPU의 최고 속도를 확정한 것은 아니다.** upstream은 3090에서 측정했으며, 이 저장소의 두 CUDA 이미지 빌드·실기 추론·품질/속도 benchmark는 추가 검증이 필요하다. 기존 ARM64 DGX Spark recipe와는 별도의 amd64 recipe다.
+
+## 최초 준비
+
+Ubuntu 24.04+ x86_64, Python 3.12+, NVIDIA driver 580+와 NVIDIA Container Toolkit을 사용한다. CUDA compiler는 Docker builder 안에 포함된다. 모델 두 파일은 합계 17,570,253,632 bytes (약 16.36GiB)이고, 별도로 CUDA image/build cache 공간이 필요하다. 전체 SSD 여유는 60GB 이상을 권장한다.
+
+Repository root에서 일반 사용자로 실행한다.
+
+```bash
+NAME=muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx3090
+# 4090에서는:
+# NAME=muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx4090
+
+./lab guide "$NAME"
+nvidia-smi -L
+export GLIMMER_GPU=0
+# export GLIMMER_DATA_DIR=/absolute/path/on/nvme/glimmer
+```
+
+`GLIMMER_GPU`는 host의 GPU index 또는 단일 GPU UUID다. 해당 카드만 컨테이너에 노출되며 `up`은 compute capability를 검사한다. 다른 model이 같은 GPU를 쓰고 있다면 해당 recipe를 먼저 `down`한다.
+
+Docker/NVIDIA host 구성이 처음일 때만:
+
+```bash
+bash "recipes/$NAME/setup-host.sh"
+```
+
+다른 컨테이너가 실행 중이면 host script는 Docker 재시작 전에 중단하고 안내한다. Docker socket 권한이 없는 일반 사용자는 기본 local context에서 Docker 명령에만 sudo를 적용한다. 수동 지정은 `export GLIMMER_DOCKER_SUDO=1`, sudo 없는 설정은 `0`이다. `sudo ./lab`은 사용하지 않는다. Custom Docker context/host는 자동으로 root의 local daemon으로 바꾸지 않는다.
+
+모델과 개인 키를 준비한다. 이 단계는 서버를 시작하지 않는다.
+
+```bash
+python3 "recipes/$NAME/prepare.py"
+export TOOL_EVAL_API_KEY="$(cat "${GLIMMER_DATA_DIR:-$HOME/.cache/llm-sandbox/glimmer}/api-key")"
+```
+
+기존 공식 파일을 재사용하려면 두 파일이 있는 directory를 지정한다.
+
+```bash
+python3 "recipes/$NAME/prepare.py" --model-dir /path/to/official-ggufs
+```
+
+File size와 SHA-256 검증 후 같은 filesystem이면 hard link, 다르면 임시 파일에 복사한 뒤 확정한다. 다운로드는 `.part`에서 재개하며 model/draft가 모두 필요하다. 다른 quant 파일로 이름만 바꾸면 checksum 검증이 실패한다. 이 fast path는 정확히 pin한 official INT4 pack의 block layout을 전제로 한다. 준비 파일은 `~/.cache/llm-sandbox/glimmer` 아래에 저장하며 3090·4090 recipe가 같은 파일과 키를 공유할 수 있다.
+
+## Build / up / logs / down
+
+```bash
+./lab show "$NAME"
+./lab build "$NAME"
+./lab up "$NAME" --follow
+```
+
+`build`는 pinned source/patch를 가져와 해당 GPU의 SASS를 컴파일하며 GPU 감지가 필요 없다. 기본 build parallelism은 4다. RAM 여유가 충분하면 `GLIMMER_BUILD_JOBS=8 ./lab build "$NAME"`처럼 조정한다. Runtime-only stage에는 compiler와 build objects를 포함하지 않는다. 모델과 키는 build context/image에 포함하지 않는다.
+
+로그의 `Ctrl+C`는 조회만 종료한다. 새 터미널에서는 `NAME`과 필요한 환경 변수를 다시 설정한다.
+
+```bash
+./lab logs "$NAME" --follow
+./lab status "$NAME"
+```
+
+첫 `up`은 모델과 draft를 GPU에 올린다. `up` 반환 직후에는 아직 load 중일 수 있으며 health/models 응답이 준비될 때까지 기다린다. 이미 실행 중인 같은 컨테이너에 `up`을 반복하면 재시작하지 않는다. 재부팅 등으로 중지된 owned container는 다음 `up`에서 새로 만든다. 같은 이름의 다른 workload는 중지/삭제하지 않는다.
+
+실제 추론 확인 (4090은 18110 사용):
+
+```bash
+curl --fail-with-body --max-time 600 -N http://127.0.0.1:18100/v1/chat/completions \
+  -H "Authorization: Bearer $TOOL_EVAL_API_KEY" -H 'Content-Type: application/json' \
+  --data "{\"model\":\"$NAME\",\"messages\":[{\"role\":\"user\",\"content\":\"한국어로 한 문장으로 자기소개해 줘.\"}],\"reasoning_effort\":\"low\",\"max_tokens\":1024,\"stream\":true}"
+```
+
+GPU를 다른 실험에 넘길 때:
+
+```bash
+./lab down "$NAME"
+```
+
+`down`은 이 recipe의 container만 종료/삭제하며 모델·키는 유지한다. `pause`는 VRAM 반환 수단이 아니다. 자동 재부팅 시작은 꺼져 있다. 다시 `up`하면 같은 cache 파일로 로드한다.
+
+## 설정 변경과 비교
+
+- `serve.args`: native llama-server arguments, 한 argument씩 한 줄. Context/KV/slot/sampling 설정을 바꾼다.
+- `recipe.sh`: `SPEC_TREE_N=32`, `SPEC_TREE_GROW=0.01,0.5,0.8`, `GLIMMER_ATTN_W8=0`, `GGML_CUDA_U4_BITS=12`를 명시한다.
+- `Dockerfile`: source, patches, CUDA images, native SM, CMake build configuration을 고정한다.
+- `model.json`: 동일한 target/draft model revision·bytes·checksum을 고정한다.
+
+Upstream의 262K 시작값보다 작은 64K를 기본으로 두어 VRAM 여유와 반복 실험에 맞췄다. 길이를 늘리려면 `down` → `serve.args`의 `--ctx-size` 값 수정 → `prepare.py --clients-only` → `up` 순서로 적용한다. Context/KV/parallelism 변경은 fast path와 memory 사용에 영향을 주므로 새 recipe hash로 비교한다.
+
+`GLIMMER_ATTN_W8=1`은 다른 attention schedule이며 upstream의 3090 간에도 결과가 달랐다. `GGML_CUDA_U4_BITS=16`은 compact INT4 activation 경로의 정밀도 비교용이다. 이 값은 recipe 파일을 편집하고 동일한 benchmark로 비교한다. 실측 없이 4090에 더 빠르다고 가정하지 않는다. 한 slot에서 draft tree를 사용하며 slot을 늘리면 upstream은 plain draft 경로로 fallback한다.
+
+Template 기본 reasoning은 `high`다. 공식 1.5 template가 지원하는 low/medium/high/xhigh를 사용한다. 일반 sampling은 temperature 1, top-p 0.95, top-k 64이며 benchmark profile가 지정한 값은 이를 override한다. 이 text profile에는 vision projector가 포함되지 않는다.
+
+## OpenCode / Tailscale
+
+```bash
+python3 "recipes/$NAME/prepare.py" --clients-only --opencode
+"recipes/$NAME/opencode" project my-project
+# 임시 작업:
+"recipes/$NAME/opencode" temp experiment
+```
+
+OpenCode 2.5.1을 checksum 검증해 cache에 설치하며 전역 명령/config를 덮어쓰지 않는다. Provider/model은 `glimmer/muse`, API model ID는 recipe 이름이다. `--model glimmer/muse#low`로 variant를 선택할 수 있다. 기본 context는 `serve.args`에서 읽으며 output limit은 8192다. Workspace는 `~/Desktop/Projects/OPENCODE/projects/<name>` 또는 `sessions/<timestamp-label-random>`이다. `OPENCODE_WORKSPACE`로 root를 바꾸며 화면/`run`은 standalone 모드가 기본이다.
+
+Tailscale이 같은 tailnet에 로그인된 host라면 기존 `/v1` handler를 확인하고, 3090은 다음과 같이 inference endpoint를 연결한다. 4090은 target port를 18110으로 바꾼다.
+
+```bash
+sudo tailscale serve status
+sudo tailscale serve --bg --https=443 --set-path=/v1 http://127.0.0.1:18100/v1
+python3 "recipes/$NAME/prepare.py" --clients-only --tailscale-dns your-pc.your-tailnet.ts.net
+```
+
+Funnel은 사용하지 않는다. 생성된 `opencode-remote.json`과 본인 key를 원격 client에 적용하고 `LOCAL_GLIMMER_API_KEY`를 설정한다. 모델 추론은 GPU host에서, 파일/명령 실행은 client에서 수행된다. 필요하면 [기존 RTX host·Tailscale 절차](rtx.md)도 참고한다.
+
+## 기존 benchmark와 연결
+
+```bash
+./lab status "$NAME"
+./lab bench "$NAME" --profile smoke
+./lab bench "$NAME" --profile tool-agent
+./lab bench "$NAME" --profile speed-interactive
+./lab report
+```
+
+Repository가 pin한 tool-eval/llama-benchy를 사용한다. Backend label은 실제 llama.cpp 호환 adapter인 `llamacpp`, catalog engine은 `glimmer-turbo`다. Upstream의 속도 수치는 이 recipe의 측정 결과로 복사하지 않았다. 현재 single-slot profile에서 C2/C4 요청은 큐잉되므로 C1 latency와 aggregate throughput을 구분한다. [Pins와 검증 범위](research/muse-glimmer-rtx.md).

@@ -1,0 +1,66 @@
+---
+type: Research Note
+title: Muse Glimmer 1.5 RTX Build Pins
+description: glimmer-turbo source/patch/model compatibility and validation boundary for Ampere/Ada.
+tags: [research, muse-glimmer, glimmer-turbo, cuda, compatibility]
+timestamp: 2026-12-21
+---
+
+# Muse Glimmer RTX Build Pins
+
+## Selection
+
+확인일 2026-12-21. 최신 Muse Glimmer 1.5 dense 30B를 선택했다. 24GB Ampere/Ada에서는 BF16 모델 전체를 GPU에 담을 수 없으며, 이번 recipe는 공식 INT4-Q4_K와 DFlash2를 사용하는 glimmer-turbo fast path다. NVFP4 checkpoint를 Blackwell native 경로로 가정하지 않는다.
+
+Glimmer-turbo upstream은 RTX 3090에서 tuned compact INT4·fused operations·Q8 attention·adaptive draft tree를 공개했다. CUDA 13.5에서 테스트했다고 명시하며 RTX 30 이상은 build 가능 대상으로 설명하지만, maintainer의 직접 성능 검증은 3090이다. 이 recipe의 CUDA 13.0.2 선택은 기존 RTX host의 driver 580+와 native SASS build를 기준으로 한 configured compatibility다. 이 CUDA 버전으로 실제 GPU image를 빌드/실행한 검증은 아직 없다.
+
+## Pinned Inputs
+
+| Input | Revision / digest |
+|---|---|
+| glimmer-turbo | `ae78e6a8d62210a5c3fa80c8fb906c81b1fa807c` |
+| llama.cpp base | `e922afc6eaafefa3aafe1ef5a806643171b46841` |
+| main patch SHA-256 | `44af270f37bbb3d6e1e7bfc986370cf1bb7bc95ebd4edfb2981f3db1927052db` |
+| W8 patch SHA-256 | `94a7385f20fa910a542d202cd8a66faa1a749a60e6b6011c59d8a91bc173bbaf` |
+| CUDA devel | `13.0.2-devel-ubuntu24.04@sha256:5dc1bca23d05bd37b011be68ec470c03b403a5da07ec3a86e41af9470e9d0cc6` |
+| CUDA runtime | `13.0.2-runtime-ubuntu24.04@sha256:6a0e31b59e70890446f2c17356d6efc0d54260090a8c63d6ca7c2ad049db95d2` |
+| Official model repo | `meta-models/Muse-Glimmer-1.5-30B-GGUF@916bf4e6737f6e99751310a7d4c569f21da516aa` |
+| INT4 target | 15,686,273,440 bytes; `ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91` |
+| INT4 DFlash2 | 1,883,980,192 bytes; `f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2` |
+
+Two upstream patches must apply, in order, to the exact base commit. Docker build verifies each patch hash before `git apply --check`. It does not run upstream's installer, which combines GPU auto-detection, source build and model download. Source build and model preparation remain explicit independent steps.
+
+## GPU and Runtime Choices
+
+- 3090 uses `CMAKE_CUDA_ARCHITECTURES=86-real`; 4090 uses `89-real`. It does not depend on the build machine's GPU or target an ARM64 DGX image.
+- `GGML_NATIVE=OFF` keeps the CPU portion portable between the build host and e.g. a 5995WX. CMake Release build and patched CUDA kernels provide the selected optimization; global host-specific compiler flags are not inferred.
+- Runtime defaults retain upstream's q8_0 K/V, one slot, batch 1536, max draft 15 and tree up to 32. Context starts at 64K for headroom and model switching rather than assuming 262K/512K fits every active desktop.
+- `GLIMMER_ATTN_W8=0` is upstream default. It is not universally faster when enabled, even across 3090 hosts. Ada is a candidate for separate measurements.
+- `GGML_CUDA_U4_BITS=12` is upstream compact activation default. Stock and patched arithmetic/RNG order can differ. The patch's distribution-preserving tree design is not a guarantee of bit-identical text or unchanged downstream quality for every prompt.
+- The official template (checked at `meta-models/Muse-Glimmer-1.5-30B@4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa`) accepts low/medium/high/xhigh and defaults to xhigh. Server and OpenCode explicitly start at high; unsupported off/max variants are not advertised.
+- Exact official GGUF layout matters to the compact weight path. Unsloth or arbitrary renamed Q4_K files are not treated as interchangeable despite similar sizes.
+- Authentication uses native `--api-key-file`, mounted read-only. Only the selected GPU is exposed. Cache/key ownership stays with the invoking UID/GID, and only owned containers are restarted/removed.
+
+## Validation Performed
+
+- Official HF model sizes/SHA-256 and revisions checked; no full target/draft model download was performed here.
+- Both patches applied cleanly to the pinned base, including `--check` before application.
+- Patched source built successfully in CPU-only mode with GCC; `llama-server --help` accepted every selected option name.
+- Upstream `test-tree` passed on its toy Muse model; `test-tree-sampling 5000 8 1` returned OK. These validate the exercised CPU tree path only, not CUDA kernel numerical parity or real model quality.
+- Actual OpenCode 2.5.1 standalone config loading confirmed `glimmer/muse` and 64K context, without sending inference requests.
+- Lightweight recipe tests cover source-without-side-effects, immutable file verification/reuse, credentials, OpenCode config, single GPU selection, owned-container restart/down, wrong-GPU rejection, sudo dispatch and logs.
+
+Docker socket access is denied in this execution environment, and sudo is blocked by `no_new_privs`. CUDA image compilation, GPU inference, VRAM footprint, cold/warm startup, shutdown timing, quality benchmarks and 3090-vs-4090 speed comparisons remain unverified. These are the next runtime checks, not completed results. Upstream throughput numbers are not inserted into this repository's result catalog.
+
+## Revalidation Triggers
+
+Change engine/base/patch pins, CUDA/driver, quant file/revision, GPU architecture, context/KV/slot count, draft tree settings, precision bits, reasoning defaults or OpenCode version → repeat the corresponding build, correctness and benchmark checks. Use identical prompts/sampling when comparing runs and report C1 separately from queued C2/C4.
+
+## Sources
+
+- [Meta deployment guide](https://dev.meta.ai/docs/muse-glimmer/deploy)
+- [Pinned official GGUFs](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/916bf4e6737f6e99751310a7d4c569f21da516aa)
+- [Pinned glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo/tree/ae78e6a8d62210a5c3fa80c8fb906c81b1fa807c)
+- [Pinned llama.cpp](https://github.com/ggml-org/llama.cpp/tree/e922afc6eaafefa3aafe1ef5a806643171b46841)
+- [llama-server CLI/API](https://github.com/ggml-org/llama.cpp/blob/e922afc6eaafefa3aafe1ef5a806643171b46841/tools/server/README.md)
+- [CUDA driver compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)
