@@ -103,7 +103,7 @@ python3 "recipes/$NAME/prepare.py" --clients-only --opencode
 
 OpenCode 2.5.1을 checksum 검증 후 cache에 설치한다. 전역 `opencode`, `llm` 명령이나 사용자 전역 설정을 덮어쓰지 않는다. 기본 작업 위치는 `~/Desktop/Projects/OPENCODE/projects/<name>`, 임시 작업은 `sessions/<date-label-random>`이다. `OPENCODE_WORKSPACE`로 root를 바꿀 수 있다. 화면/`run`은 독립 서버 모드가 기본이다. 기본 provider는 `basalt/qwen4`, 실제 API model ID는 recipe의 `SERVED_MODEL`이다.
 
-추론 effort는 high, 출력 한도 8192이며 `/models`에서 off/low/high/xhigh variant를 선택한다. 예: `"recipes/$NAME/opencode" --model basalt/qwen4#low`.
+추론 effort는 high, 출력 한도 8192이며 off/low/high/xhigh variant를 제공한다. 화면 실행은 생성된 설정의 기본 `model`을 사용하므로 위의 `project my-project` 명령 그대로 실행한다. **OpenCode 2.5.1의 `--model`은 `run` 하위 명령에서 지원한다.** 예: `"recipes/$NAME/opencode" run --model basalt/qwen4#low "한국어로 한 문장으로 인사해 줘."`.
 
 ## Tailscale: 선택적 공유
 

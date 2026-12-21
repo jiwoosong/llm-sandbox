@@ -68,6 +68,10 @@ Docker socket access is denied in this execution environment, and sudo is blocke
 - `/health`, `/v1/models` and `/props` use `create_response(true)` to bypass wake-up; Docker health polling and `lab status` therefore do not defeat idle sleep. Inference requests use the wake path. `/props` exposes `is_sleeping`.
 - Offline lifecycle checks assert that the actual `docker run` command for each of the four recipes contains exactly one 300-second sleep option. GPU sleep/wake, released VRAM and real model reload latency remain unverified because Docker access is denied in this execution environment.
 
+## OpenCode 2.5.1 Launch Flags (2026-12-21)
+
+The installed, pinned binary's `--help` rejects root `--model`; `run --help` explicitly supports `--model provider/model#variant`. Interactive launches use the generated config's top-level `model=glimmer/muse` and the recipe wrapper's `OPENCODE_CONFIG`. Use `recipes/$NAME/opencode project my-project` without `--model`. The same correction applies to the Basalt OpenCode guide. Checked actual version/help output with temporary XDG directories; model inference was not needed for this CLI correction.
+
 ## Revalidation Triggers
 
 Change engine/base/patch pins, CUDA/driver, quant file/revision, GPU architecture, context/KV/slot count, draft tree settings, precision bits, reasoning defaults or OpenCode version → repeat the corresponding build, correctness and benchmark checks. Use identical prompts/sampling when comparing runs and report C1 separately from queued C2/C4.

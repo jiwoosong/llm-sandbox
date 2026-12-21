@@ -132,7 +132,7 @@ python3 "recipes/$NAME/prepare.py" --clients-only --opencode
 "recipes/$NAME/opencode" temp experiment
 ```
 
-OpenCode 2.5.1을 checksum 검증해 cache에 설치하며 전역 명령/config를 덮어쓰지 않는다. Provider/model은 `glimmer/muse`, API model ID는 recipe 이름이다. `--model glimmer/muse#low`로 variant를 선택할 수 있다. 기본 context는 `serve.args`에서 읽으며 output limit은 8192다. Workspace는 `~/Desktop/Projects/OPENCODE/projects/<name>` 또는 `sessions/<timestamp-label-random>`이다. `OPENCODE_WORKSPACE`로 root를 바꾸며 화면/`run`은 standalone 모드가 기본이다.
+OpenCode 2.5.1을 checksum 검증해 cache에 설치하며 전역 명령/config를 덮어쓰지 않는다. Provider/model은 `glimmer/muse`, API model ID는 recipe 이름이다. 생성된 설정의 `model` 값이 기본 모델을 선택하므로 화면 실행은 위의 `project my-project` 명령 그대로 사용한다. **OpenCode 2.5.1의 일반 화면 실행에는 `--model`을 붙이지 않는다.** 이 옵션은 `run` 하위 명령에서 지원한다. 예: `"recipes/$NAME/opencode" run --model glimmer/muse#low "한국어로 한 문장으로 인사해 줘."`. 기본 context는 `serve.args`에서 읽으며 output limit은 8192다. Workspace는 `~/Desktop/Projects/OPENCODE/projects/<name>` 또는 `sessions/<timestamp-label-random>`이다. `OPENCODE_WORKSPACE`로 root를 바꾸며 화면/`run`은 standalone 모드가 기본이다.
 
 Tailscale이 같은 tailnet에 로그인된 host라면 기존 `/v1` handler를 확인하고, 3090은 다음과 같이 inference endpoint를 연결한다. 4090은 target port를 18110으로 바꾼다.
 
