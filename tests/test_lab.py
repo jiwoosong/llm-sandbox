@@ -196,6 +196,46 @@ def test_list_discovers_recipes_and_reports_custom_status(sandbox: Path) -> None
     assert completed.stdout.index("alpha") < completed.stdout.index("zeta")
 
 
+def test_status_summary_hides_stopped_recipes_and_keeps_details_in_show(sandbox: Path) -> None:
+    active = "muse-glimmer-1.5-30b-abliterated-glimmer-turbo-int4-dflash2-rtx4090"
+    recipe = write_recipe(sandbox, active, status_body="return 0")
+    write_recipe(sandbox, "unused-dgx-recipe")
+    source = "upstream/source@" + "a" * 40 + "; adapter/source@" + "b" * 40
+    path = recipe / "recipe.sh"
+    path.write_text(path.read_text().replace('SOURCE="test-suite"', f'SOURCE="{source}"'))
+
+    summary = run_lab(sandbox, "status")
+    assert summary.returncode == 0, summary.stderr
+    assert summary.stdout.splitlines()[0].split() == ["STATUS", "ENGINE", "RECIPE"]
+    assert active in summary.stdout and "unused-dgx-recipe" not in summary.stdout
+    assert "1 running; 1 stopped or not ready." in summary.stdout
+    assert "./lab status --all" in summary.stdout
+    assert source not in summary.stdout and f"org/{active}" not in summary.stdout
+    for args in (("status", "--all"), ("list",)):
+        full = run_lab(sandbox, *args)
+        assert full.returncode == 0, full.stderr
+        assert full.stdout.splitlines()[0].split() == ["STATUS", "ENGINE", "RECIPE"]
+        assert active in full.stdout and "unused-dgx-recipe" in full.stdout
+        assert source not in full.stdout
+    details = run_lab(sandbox, "show", active)
+    assert details.returncode == 0, details.stderr
+    assert source in details.stdout and f"org/{active}" in details.stdout
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_status_summary_handles_no_running_recipes(sandbox: Path, empty: bool) -> None:
+    if not empty:
+        write_recipe(sandbox, "unused")
+    result = run_lab(sandbox, "status")
+    assert result.returncode == 0, result.stderr
+    if empty:
+        assert "no recipes found" in result.stdout
+    else:
+        assert "no running recipes" in result.stdout
+        assert "0 running; 1 stopped or not ready." in result.stdout
+        assert "unused" not in result.stdout
+
+
 @pytest.mark.parametrize("name", ["../outside", "nested/recipe", "bad name"])
 def test_rejects_invalid_or_traversal_recipe_names(sandbox: Path, name: str) -> None:
     completed = run_lab(sandbox, "show", name)

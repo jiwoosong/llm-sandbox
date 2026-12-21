@@ -21,7 +21,9 @@ Usage:
   ./lab up <recipe> [--logs | --follow]
   ./lab logs <recipe> [--follow]   (recipes with Docker log support)
   ./lab down <recipe>
-  ./lab status [recipe]
+  ./lab status                  실행 중인 recipe 요약
+  ./lab status --all            전체 recipe 상태
+  ./lab status <recipe>         개별 API 준비 상태
   ./lab bench <recipe> [--hard | --profile <name>]
   ./lab report
 
@@ -165,8 +167,9 @@ _lab_metadata_line() {
 }
 
 _lab_list() {
-    local recipe metadata engine source base_url model state found=0
-    printf '%-40s %-12s %-26s %-8s %s\n' RECIPE ENGINE SOURCE STATUS MODEL
+    local only_running=${1:-0}
+    local recipe metadata engine source base_url model state found=0 running=0 stopped=0
+    printf '%-9s %-14s %s\n' STATUS ENGINE RECIPE
     while IFS= read -r recipe; do
         [[ -n "$recipe" ]] || continue
         found=1
@@ -174,14 +177,25 @@ _lab_list() {
         IFS=$'\t' read -r engine source base_url model <<<"$metadata"
         if _lab_recipe_is_running "$recipe"; then
             state=running
+            running=$((running + 1))
         else
             state=stopped
+            stopped=$((stopped + 1))
+            (( only_running == 0 )) || continue
         fi
-        printf '%-40s %-12s %-26s %-8s %s\n' \
-            "$recipe" "$engine" "$source" "$state" "$model"
+        # Keep the full recipe ID last so long names cannot shift other columns.
+        printf '%-9s %-14s %s\n' "$state" "$engine" "$recipe"
     done < <(_lab_recipe_names)
     if (( found == 0 )); then
         printf '%s\n' '(no recipes found)'
+        return
+    fi
+    if (( only_running && running == 0 )); then
+        printf '%s\n' '(no running recipes)'
+    fi
+    printf '\n%d running; %d stopped or not ready.\n' "$running" "$stopped"
+    if (( only_running )); then
+        printf '%s\n' 'All: ./lab status --all | Details: ./lab show <recipe>'
     fi
 }
 
@@ -493,6 +507,8 @@ main() {
             ;;
         status)
             if (( $# == 1 )); then
+                _lab_list 1
+            elif (( $# == 2 )) && [[ "$2" == --all ]]; then
                 _lab_list
             elif (( $# == 2 )); then
                 _lab_status_one "$2"

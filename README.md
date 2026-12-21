@@ -103,8 +103,10 @@ NAME="your-recipe"
 ./lab show "$NAME"
 ```
 
-- `list`: 사용 가능한 recipe와 현재 상태 확인
+- `status`: 실행 중인 recipe만 간결하게 표시하고 중지/준비되지 않은 recipe 수를 요약
+- `status --all` 또는 `list`: 전체 recipe를 `STATUS / ENGINE / RECIPE` 표로 표시. 긴 recipe ID는 마지막 열에 생략 없이 유지
 - `show`: model, engine, Host/Docker endpoint, recipe hash, 구성 파일 확인
+- 전체 source revision·model 경로는 `show <recipe>`에서 확인. `running`은 API 준비 상태이며 절전 모델의 VRAM 상주 여부를 뜻하지 않음
 
 ### 2. Build와 실행
 
