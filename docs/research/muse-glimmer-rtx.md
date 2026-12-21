@@ -61,6 +61,13 @@ Docker socket access is denied in this execution environment, and sudo is blocke
 - New standalone RTX variants retain existing engine/build pins and use distinct recipe hashes, model IDs, client configs and ports 18101/18111. No LoRA hot-swap management layer was added. `down`/`up` selects the variant.
 - Offline lifecycle/download tests cover the required adapter, official-file hard-link reuse, per-file pinned adapter URL, hash rejection, repeat prepare without redownload, native LoRA argument and client/model identity. Real CUDA build, model inference, DFlash2 acceptance, VRAM, quality and performance remain unverified under the Docker/sudo restriction described above.
 
+## Idle Sleep (2026-12-21)
+
+- All four official/abliterated RTX recipes pass native `--sleep-idle-seconds 300`. This is a runtime argument change; engine/build/model pins stay unchanged, and an existing image can be reused after `down`/`up` recreates the container.
+- Checked the pinned CPU-built server's CLI help and source: `server_queue::start_loop()` waits for idle time with no inflight response; `handle_sleeping_state(true)` destroys target and speculative resources, while waking calls `load_model(params_base)` with the same LoRA configuration. This uses the engine's own lifecycle without an external timer/watchdog.
+- `/health`, `/v1/models` and `/props` use `create_response(true)` to bypass wake-up; Docker health polling and `lab status` therefore do not defeat idle sleep. Inference requests use the wake path. `/props` exposes `is_sleeping`.
+- Offline lifecycle checks assert that the actual `docker run` command for each of the four recipes contains exactly one 300-second sleep option. GPU sleep/wake, released VRAM and real model reload latency remain unverified because Docker access is denied in this execution environment.
+
 ## Revalidation Triggers
 
 Change engine/base/patch pins, CUDA/driver, quant file/revision, GPU architecture, context/KV/slot count, draft tree settings, precision bits, reasoning defaults or OpenCode version → repeat the corresponding build, correctness and benchmark checks. Use identical prompts/sampling when comparing runs and report C1 separately from queued C2/C4.

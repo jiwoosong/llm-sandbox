@@ -31,3 +31,6 @@ deepseek
 --top-k
 64
 --metrics
+# Release model/draft/KV after 5 idle minutes; the next inference reloads them.
+--sleep-idle-seconds
+300

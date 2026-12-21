@@ -4,6 +4,7 @@
 - Pinned glimmer-turbo `ae78e6a8d62210a5c3fa80c8fb906c81b1fa807c` over llama.cpp `e922afc6eaafefa3aafe1ef5a806643171b46841`.
 - Exact official INT4-Q4_K target and INT4 DFlash2 GGUF are pinned in `model.json`; ordinary Q4_K/Unsloth files are not interchangeable with this compact-weight fast path.
 - Experimental [mrfakename rank-2 abliteration LoRA](https://huggingface.co/mrfakename/Muse-Glimmer-1.5-30B-abliterated/tree/ab706eaaf09371da243405ac1c270a35347b28ca), 15,563,232 bytes, applied to the target with native `--lora`. The official draft is unchanged.
+- Native idle sleep after 300 seconds: release target/draft/LoRA/KV resources, retain the HTTP endpoint, and reload automatically for the next inference. `/health` and `/v1/models` checks do not wake it.
 - Text/tool use profile: 64K context, Q8_0 K/V, one slot, DFlash2 15 draft tokens, adaptive tree up to 32 rows, 1536 batch.
 - Host API `http://127.0.0.1:18101/v1`; shared-network API `http://muse-glimmer-1.5-30b-abliterated-glimmer-turbo-int4-dflash2-rtx3090:8080/v1`.
 - Upstream tuned and measured the 3090. The 4090 build uses the same fast path with native Ada code; a 4090-specific optimum has not been measured here.
