@@ -12,9 +12,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ['muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx3090',
          'muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx4090']
+ABLITERATED = [name.replace('-30b-', '-30b-abliterated-') for name in NAMES]
 
 
-@pytest.mark.parametrize('name', NAMES)
+@pytest.mark.parametrize('name', NAMES + ABLITERATED)
 def test_glimmer_lifecycle_single_gpu_and_client_config(tmp_path, name):
     recipe = ROOT / 'recipes' / name
     cache = tmp_path / 'shared cache'; tools = tmp_path / 'bin'; tools.mkdir()
@@ -60,6 +61,7 @@ exec "$@"
     assert model['modelID']==name and model['limit']['context']==65536
     assert {v['id'] for v in model['variants']}=={'low','medium','high','xhigh'}
     assert model['body']['top_k']==64
+    assert ('Abliterated' in model['name']) == (name in ABLITERATED)
     remote=json.loads((cache/'clients'/name/'opencode-remote.json').read_text())
     assert remote['providers']['glimmer']['settings']['apiKey']=='{env:LOCAL_GLIMMER_API_KEY}'
     built=lab('build'); assert built.returncode==0,built.stderr
@@ -68,6 +70,12 @@ exec "$@"
     (cache/'models').mkdir()
     lock=json.loads((recipe/'model.json').read_text())
     for f in lock['files']: (cache/'models'/f['filename']).write_text('model-stub')
+    if name in ABLITERATED:
+        adapter=cache/'models/abliteration-lora.gguf'
+        adapter.unlink();log.unlink()
+        missing=lab('up');assert missing.returncode!=0 and 'Prepare first' in missing.stderr
+        assert not any(c[0]=='run' for c in commands())
+        adapter.write_text('model-stub')
     log.unlink(); started=lab('up','--follow'); assert started.returncode==0,started.stderr
     run=next(c for c in commands() if c[0]=='run')
     assert run[run.index('--gpus')+1]=='device=2'
@@ -76,6 +84,11 @@ exec "$@"
     assert 'SPEC_TREE_N=32' in run and 'GLIMMER_ATTN_W8=0' in run and 'GGML_CUDA_U4_BITS=12' in run
     assert run[run.index('--cache-type-k')+1]=='q8_0' and run[run.index('--parallel')+1]=='1'
     assert run[run.index('--spec-type')+1]=='draft-dflash'
+    if name in ABLITERATED:
+        assert run[run.index('--lora')+1]=='/models/abliteration-lora.gguf'
+        assert '--lora-init-without-apply' not in run and run.count('--lora')==1
+    else:
+        assert '--lora' not in run
     assert '127.0.0.1:' in run[run.index('-p')+1]
     assert any(str(cache/'api-key') in a and 'readonly' in a for a in run)
     assert commands()[-1]==['logs','--tail','100','--follow',name]
@@ -123,3 +136,47 @@ def test_glimmer_model_reuse_and_completed_partial_verification(tmp_path):
     bad=tmp_path/'bad';bad.write_bytes(b'wrong')
     with pytest.raises(ValueError,match='Unexpected size'):
         functions['verify'](bad,expected)
+
+
+@pytest.mark.parametrize('name', ABLITERATED)
+def test_abliterated_reuses_official_models_and_fetches_pinned_adapter(tmp_path, name):
+    local=tmp_path/'recipe';local.mkdir()
+    for filename in ('prepare.py','model.json','client.json','serve.args'):
+        shutil.copy2(ROOT/'recipes'/name/filename, local/filename)
+    original=tmp_path/'official';original.mkdir()
+    lock=json.loads((local/'model.json').read_text())
+    adapter=lock['files'][-1]
+    assert adapter['repo']=='mrfakename/Muse-Glimmer-1.5-30B-abliterated'
+    assert len(adapter['revision'])==40
+    for i,file in enumerate(lock['files']):
+        data=('fixture-'+str(i)).encode()
+        file.update(size=len(data),sha256=hashlib.sha256(data).hexdigest())
+        if file is not adapter:
+            (original/file['filename']).write_bytes(data)
+    (local/'model.json').write_text(json.dumps(lock))
+    tools=tmp_path/'bin';tools.mkdir();calls=tmp_path/'curl.json'
+    curl=tools/'curl'
+    curl.write_text("""#!/usr/bin/env python3
+import json,os,pathlib,sys
+args=sys.argv[1:]
+pathlib.Path(os.environ['CURL_CALLS']).write_text(json.dumps(args))
+pathlib.Path(args[args.index('--output')+1]).write_bytes(b'fixture-2')
+""")
+    curl.chmod(0o755)
+    cache=tmp_path/'shared cache'
+    env=dict(os.environ,PATH=str(tools)+os.pathsep+os.environ['PATH'],
+             GLIMMER_DATA_DIR=str(cache),CURL_CALLS=str(calls))
+    env.pop('TOOL_EVAL_API_KEY',None)
+    command=['python3',str(local/'prepare.py'),'--model-dir',str(original)]
+    subprocess.run(command,env=env,capture_output=True,check=True)
+    for file in lock['files'][:-1]:
+        assert (cache/'models'/file['filename']).stat().st_ino==(original/file['filename']).stat().st_ino
+    assert (cache/'models'/adapter['filename']).read_bytes()==b'fixture-2'
+    args=json.loads(calls.read_text())
+    assert args[-1]==f"https://huggingface.co/{adapter['repo']}/resolve/{adapter['revision']}/{adapter['filename']}"
+    calls.unlink()
+    subprocess.run(command,env=env,capture_output=True,check=True)
+    assert not calls.exists()  # Verified shared files do not download again.
+    (cache/'models'/adapter['filename']).write_bytes(b'fixture-X')
+    bad=subprocess.run(command,env=env,capture_output=True,text=True)
+    assert bad.returncode!=0 and 'SHA-256 mismatch' in bad.stderr

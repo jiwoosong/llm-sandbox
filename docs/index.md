@@ -17,7 +17,7 @@
 
 - [RTX 3090 and 4090](rtx.md) - 단일 GPU recipe, host 준비, OpenCode, Tailscale
 
-- [Muse Glimmer 1.5 RTX](muse-glimmer-rtx.md) - glimmer-turbo native builds, official INT4 + DFlash2
+- [Muse Glimmer 1.5 RTX](muse-glimmer-rtx.md) - glimmer-turbo native builds, official INT4 + DFlash2, optional abliterated LoRA
 
 ## DGX Spark
 

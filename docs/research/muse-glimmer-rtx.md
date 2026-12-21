@@ -52,6 +52,15 @@ Two upstream patches must apply, in order, to the exact base commit. Docker buil
 
 Docker socket access is denied in this execution environment, and sudo is blocked by `no_new_privs`. CUDA image compilation, GPU inference, VRAM footprint, cold/warm startup, shutdown timing, quality benchmarks and 3090-vs-4090 speed comparisons remain unverified. These are the next runtime checks, not completed results. Upstream throughput numbers are not inserted into this repository's result catalog.
 
+## Abliterated Variant (2026-12-21)
+
+- Adapter: `mrfakename/Muse-Glimmer-1.5-30B-abliterated@ab706eaaf09371da243405ac1c270a35347b28ca`, `abliteration-lora.gguf`, 15,563,232 bytes, SHA-256 `97a585bd2b44ab335f3612791dc581679fbf6e980e3a3c77fcbbdcc90a64a123`.
+- Downloaded the actual adapter and verified its size/hash. GGUF v3 metadata reports `general.architecture=muse-glimmer`, `general.type=adapter`, `adapter.type=lora`; 208 F32 tensors cover 52 attention-output and FFN-down projection pairs with rank 2. Full target/draft weights were not downloaded for this work.
+- Publisher documents this LoRA against the exact official `Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf`. The speculative drafter is unchanged; the publisher says acceptance may decrease. Publisher evaluations are not this repository's quality results.
+- Pinned `llama-server --help` confirms native `--lora FNAME`. Source inspection confirms target graph LoRA handling and separate draft initialization without adapter loading. The CUDA `ggml_cuda_u4_make_plan` fused LoRA match in `ggml/src/ggml-cuda/u4.cu` requires rank 1; this rank-2 LoRA uses additional/general adapter operations. Base weights remain the exact official INT4 pack, but equal throughput or GPU correctness is not established by source inspection.
+- New standalone RTX variants retain existing engine/build pins and use distinct recipe hashes, model IDs, client configs and ports 18101/18111. No LoRA hot-swap management layer was added. `down`/`up` selects the variant.
+- Offline lifecycle/download tests cover the required adapter, official-file hard-link reuse, per-file pinned adapter URL, hash rejection, repeat prepare without redownload, native LoRA argument and client/model identity. Real CUDA build, model inference, DFlash2 acceptance, VRAM, quality and performance remain unverified under the Docker/sudo restriction described above.
+
 ## Revalidation Triggers
 
 Change engine/base/patch pins, CUDA/driver, quant file/revision, GPU architecture, context/KV/slot count, draft tree settings, precision bits, reasoning defaults or OpenCode version → repeat the corresponding build, correctness and benchmark checks. Use identical prompts/sampling when comparing runs and report C1 separately from queued C2/C4.
@@ -64,3 +73,5 @@ Change engine/base/patch pins, CUDA/driver, quant file/revision, GPU architectur
 - [Pinned llama.cpp](https://github.com/ggml-org/llama.cpp/tree/e922afc6eaafefa3aafe1ef5a806643171b46841)
 - [llama-server CLI/API](https://github.com/ggml-org/llama.cpp/blob/e922afc6eaafefa3aafe1ef5a806643171b46841/tools/server/README.md)
 - [CUDA driver compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)
+
+- [Pinned adapter files and publisher instructions](https://huggingface.co/mrfakename/Muse-Glimmer-1.5-30B-abliterated/tree/ab706eaaf09371da243405ac1c270a35347b28ca)

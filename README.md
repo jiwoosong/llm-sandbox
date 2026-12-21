@@ -18,7 +18,7 @@
 
 - DGX Spark Docker recipe: `linux/arm64` image와 NVIDIA `--gpus all` 사용
 - RTX 3090/4090 recipe: `linux/amd64`, GPU 한 대를 지정. [RTX 설치·OpenCode·Tailscale 안내](docs/rtx.md)
-- Muse Glimmer 1.5: RTX 3090/4090 native CUDA + INT4/DFlash2. [빌드·실행 안내](docs/muse-glimmer-rtx.md)
+- Muse Glimmer 1.5: RTX 3090/4090 native CUDA + INT4/DFlash2. [빌드·실행 안내](docs/muse-glimmer-rtx.md) · [Abliterated LoRA 변형](docs/muse-glimmer-rtx.md#abliterated-lora)
 - 다른 platform/runtime: 해당 환경에 맞는 recipe 추가 또는 수정
 - Docker 실행: 현재 사용자 권한 사용; `sudo ./lab` 사용 시 cache 경로와 파일 소유자 변경 가능
 - Serving engine와 CUDA/Python library: Docker image 내부에 포함
