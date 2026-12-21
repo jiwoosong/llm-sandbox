@@ -1,0 +1,14 @@
+# Muse Glimmer 1.5 30B Abliterated / RTX 4090
+
+- Linux amd64; one RTX 4090 (`sm_89`). CUDA image build targets `89-real` explicitly.
+- Pinned glimmer-turbo `ae78e6a8d62210a5c3fa80c8fb906c81b1fa807c` over llama.cpp `e922afc6eaafefa3aafe1ef5a806643171b46841`.
+- Exact official INT4-Q4_K target and INT4 DFlash2 GGUF are pinned in `model.json`; ordinary Q4_K/Unsloth files are not interchangeable with this compact-weight fast path.
+- Experimental [mrfakename rank-2 abliteration LoRA](https://huggingface.co/mrfakename/Muse-Glimmer-1.5-30B-abliterated/tree/ab706eaaf09371da243405ac1c270a35347b28ca), 15,563,232 bytes, applied to the target with native `--lora`. The official draft is unchanged.
+- Text/tool use profile: 64K context, Q8_0 K/V, one slot, DFlash2 15 draft tokens, adaptive tree up to 32 rows, 1536 batch.
+- Host API `http://127.0.0.1:18111/v1`; shared-network API `http://muse-glimmer-1.5-30b-abliterated-glimmer-turbo-int4-dflash2-rtx4090:8080/v1`.
+- Upstream tuned and measured the 3090. The 4090 build uses the same fast path with native Ada code; a 4090-specific optimum has not been measured here.
+- Keys/models stay outside the recipe. Source patches, images, model files and optional OpenCode download are pinned.
+
+Base weights and API key reuse the official recipes' shared cache. Client config, model ID and host port are separate. Rank-2 LoRA does not use upstream's rank-1-only fused LoRA branch; actual CUDA behavior, quality, acceptance and throughput remain unverified.
+
+[Prepare, switch, OpenCode, Tailscale and verification](../../docs/muse-glimmer-rtx.md#abliterated-lora).

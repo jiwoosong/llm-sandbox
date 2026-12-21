@@ -128,6 +128,49 @@ python3 "recipes/$NAME/prepare.py" --clients-only --tailscale-dns your-pc.your-t
 
 Funnel은 사용하지 않는다. 생성된 `opencode-remote.json`과 본인 key를 원격 client에 적용하고 `LOCAL_GLIMMER_API_KEY`를 설정한다. 모델 추론은 GPU host에서, 파일/명령 실행은 client에서 수행된다. 필요하면 [기존 RTX host·Tailscale 절차](rtx.md)도 참고한다.
 
+## Abliterated LoRA
+
+공식 INT4 본체에 [mrfakename의 rank-2 abliteration LoRA](https://huggingface.co/mrfakename/Muse-Glimmer-1.5-30B-abliterated/tree/ab706eaaf09371da243405ac1c270a35347b28ca)를 적용하는 실험용 변형이다. 거절 응답을 줄이도록 수정한 제3자 adapter이며, 코딩·추론 품질이나 속도가 원본과 같다는 검증은 아직 없다. 기존 공식 recipe는 그대로 유지한다.
+
+| GPU | Abliterated recipe | Host API |
+|---|---|---|
+| RTX 3090 | `muse-glimmer-1.5-30b-abliterated-glimmer-turbo-int4-dflash2-rtx3090` | `http://127.0.0.1:18101/v1` |
+| RTX 4090 | `muse-glimmer-1.5-30b-abliterated-glimmer-turbo-int4-dflash2-rtx4090` | `http://127.0.0.1:18111/v1` |
+
+원본·변형은 같은 `GLIMMER_DATA_DIR`의 official target/draft 및 API key를 재사용한다. 추가 다운로드는 15,563,232 bytes의 `abliteration-lora.gguf`이며 revision·size·SHA-256을 `model.json`에 고정했다. `--model-dir`는 기존 공식 target/draft만 가져오며 LoRA는 별도 pinned source에서 받는다. OpenCode config는 recipe별로 나뉘고 workspace 규칙은 동일하다.
+
+최초 host setup은 위 절차와 같다. 다음은 **4090** 예시이며, 3090 PC에서는 마지막 `rtx4090`을 `rtx3090`으로 바꾸고 원본 recipe도 해당 GPU 이름으로 지정한다.
+
+```bash
+NAME=muse-glimmer-1.5-30b-abliterated-glimmer-turbo-int4-dflash2-rtx4090
+export GLIMMER_GPU=0
+./lab guide "$NAME"
+python3 "recipes/$NAME/prepare.py" --opencode
+export TOOL_EVAL_API_KEY="$(cat "${GLIMMER_DATA_DIR:-$HOME/.cache/llm-sandbox/glimmer}/api-key")"
+./lab build "$NAME"
+
+# 원본이 같은 GPU에서 실행 중일 때만 먼저 내린다.
+./lab down muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx4090
+# 다른 엔진의 모델이 해당 GPU를 쓰면 그 모델도 기존 종료 절차로 내린다.
+./lab up "$NAME" --follow
+# 로드 완료 후 Ctrl+C로 로그만 종료한다.
+./lab status "$NAME"
+"recipes/$NAME/opencode" project my-project
+```
+
+원본으로 돌아갈 때는 변형을 `./lab down "$NAME"`으로 내린 뒤 기존 공식 recipe를 `up`한다. 두 recipe는 포트가 다르더라도 같은 24GB GPU에서 동시에 실행하는 용도로 구성하지 않았다. 모델 파일과 키는 `down`으로 삭제하지 않는다. Dockerfile은 같은 GPU의 공식 recipe와 같아 기존 build cache를 활용할 수 있다.
+
+Native `--lora /models/abliteration-lora.gguf`는 target에만 적용하고 DFlash2 파일은 수정하지 않는다. Upstream의 compact base-weight 경로를 사용하지만, 이 pin의 fused LoRA branch는 rank 1만 처리한다. **이 rank-2 adapter의 추가 연산·fallback 경로, DFlash2 acceptance, VRAM, 시작/종료 시간, CUDA 추론·품질·속도는 실기 검증이 필요하다.** 원본 throughput 수치를 변형의 결과로 사용하지 않는다.
+
+Tailscale 설정은 자동으로 바꾸지 않는다. 기존 `/v1`을 변형으로 전환하려면 먼저 `sudo tailscale serve status`를 확인하고 직접 적용한다. 3090은 아래 target port를 **18101**로 바꾼다.
+
+```bash
+sudo tailscale serve --bg --https=443 --set-path=/v1 http://127.0.0.1:18111/v1
+python3 "recipes/$NAME/prepare.py" --clients-only --tailscale-dns your-pc.your-tailnet.ts.net
+```
+
+외부 URL과 공유 key는 유지할 수 있지만 remote OpenCode의 API model ID도 변형 이름으로 바꿔야 한다. 생성한 recipe별 `opencode-remote.json`을 사용한다. 원본으로 복귀하면 Tailscale target port도 원본(3090:18100 / 4090:18110)으로 되돌린다.
+
 ## 기존 benchmark와 연결
 
 ```bash
