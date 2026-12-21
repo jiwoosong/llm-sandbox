@@ -117,6 +117,7 @@ Prepare exact official target/draft + pinned abliteration LoRA and optional Open
 Build, then launch separately:
   ./lab build "$NAME"
   ./lab up "$NAME" --follow
+After 300 idle seconds the model sleeps; the next inference reloads it automatically.
 Ctrl+C ends logs only. When model loading completes:
   ./lab status "$NAME"
   "recipes/$NAME/opencode" project my-project

@@ -71,6 +71,7 @@ Last reviewed: 2026-12-21
 
 - Muse Glimmer 1.5 30B glimmer-turbo INT4+DFlash2 RTX 3090/4090 native CUDA recipe 추가; source/CPU-tree checks 완료, CUDA image·GPU benchmark 대기
 - Muse Glimmer abliterated LoRA RTX 3090/4090 변형 추가; adapter hash/format·offline lifecycle 확인, CUDA 추론·품질·속도 검증 대기
+- Muse 원본·abliterated 4개 recipe에 300초 자동 절전/요청 시 재로딩 설정; GPU VRAM 반환·재로딩 시간 실측 대기
 
 - RTX 3090 Basalt-Ampere / RTX 4090 Basalt-Ada Qwen4-35B-A3B NVFP4 recipe 추가; Docker GPU boot·runtime benchmark 대기
 - Lifecycle CLI, recipe contract, templates, 역할별 benchmark profile 구현 완료

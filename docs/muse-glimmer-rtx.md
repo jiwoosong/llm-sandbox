@@ -94,6 +94,22 @@ GPU를 다른 실험에 넘길 때:
 
 `down`은 이 recipe의 container만 종료/삭제하며 모델·키는 유지한다. `pause`는 VRAM 반환 수단이 아니다. 자동 재부팅 시작은 꺼져 있다. 다시 `up`하면 같은 cache 파일로 로드한다.
 
+## 5분 유휴 시 VRAM 반환
+
+원본·abliterated의 RTX 3090/4090 **네 recipe 모두** `serve.args`에 native `--sleep-idle-seconds 300`을 설정한다. 처리 중인 요청이 없는 유휴 상태가 300초 이어지면 target·DFlash2 draft·LoRA(변형)·KV 등 모델 리소스를 해제한다. 컨테이너와 HTTP endpoint는 계속 실행되며 다음 추론 요청이 들어오면 기존 파일에서 자동으로 다시 로드한다. 절전 후 첫 응답에는 로딩 시간이 추가된다. 다운로드한 weights·API key·OpenCode workspace는 유지한다.
+
+Docker healthcheck의 `/health`와 `lab status`가 사용하는 `/v1/models`는 절전 중에도 응답하고 모델을 깨우지 않는다. 따라서 `status` 성공은 API가 살아 있다는 뜻이며 VRAM에 모델이 상주한다는 뜻은 아니다. `/props`의 `is_sleeping`과 로그의 `entering/exiting sleeping state`로 상태를 확인할 수 있다. 실제 GPU에서의 VRAM 회수량과 재로딩 시간은 아직 실측하지 않았다.
+
+이미 실행 중인 컨테이너는 시작 당시 argument를 유지한다. 이 변경을 받았다면 **사용 중인 recipe 하나만** 다시 생성한다. 이미지 재빌드나 `prepare.py` 재실행은 필요 없다.
+
+```bash
+# NAME은 현재 사용하는 원본 또는 abliterated recipe 이름
+./lab down "$NAME"
+./lab up "$NAME" --follow
+```
+
+실행 중인 컨테이너에 `up`만 반복하면 재시작하지 않으므로 `down`을 먼저 실행한다. API 주소·인증·OpenCode·Tailscale 설정은 바뀌지 않는다. 다른 GPU 실험 중에 예기치 않은 모델 재로딩도 막으려면 자동 절전에 맡기는 대신 `./lab down "$NAME"`으로 서버를 종료한다.
+
 ## 설정 변경과 비교
 
 - `serve.args`: native llama-server arguments, 한 argument씩 한 줄. Context/KV/slot/sampling 설정을 바꾼다.

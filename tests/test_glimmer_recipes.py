@@ -84,6 +84,7 @@ exec "$@"
     assert 'SPEC_TREE_N=32' in run and 'GLIMMER_ATTN_W8=0' in run and 'GGML_CUDA_U4_BITS=12' in run
     assert run[run.index('--cache-type-k')+1]=='q8_0' and run[run.index('--parallel')+1]=='1'
     assert run[run.index('--spec-type')+1]=='draft-dflash'
+    assert run.count('--sleep-idle-seconds')==1 and run[run.index('--sleep-idle-seconds')+1]=='300'
     if name in ABLITERATED:
         assert run[run.index('--lora')+1]=='/models/abliteration-lora.gguf'
         assert '--lora-init-without-apply' not in run and run.count('--lora')==1
