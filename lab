@@ -14,7 +14,7 @@ _lab_usage() {
 Local LLM Recipe Sandbox
 
 Usage:
-  ./lab guide              RTX 3090 실행 순서와 현재 준비 상태
+  ./lab guide [recipe]     recipe별 실행 순서 (기본: Qwen4 RTX 3090)
   ./lab list
   ./lab show <recipe>
   ./lab build <recipe>
@@ -458,8 +458,15 @@ main() {
     local command=${1:-}
     case "$command" in
         guide)
-            _lab_expect_args 1 "$#"
-            _lab_load_recipe qwen4-35b-a3b-basalt-ampere-nvfp4-rtx3090
+            if (( $# == 1 )); then
+                _lab_load_recipe qwen4-35b-a3b-basalt-ampere-nvfp4-rtx3090
+            elif (( $# == 2 )); then
+                _lab_load_recipe "$2"
+            else
+                _lab_usage >&2
+                exit 2
+            fi
+            declare -F recipe_guide >/dev/null || _lab_die "recipe '$NAME' has no guide; use './lab show $NAME' and README.md"
             recipe_guide
             ;;
         list)

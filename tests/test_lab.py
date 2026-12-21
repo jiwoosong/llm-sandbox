@@ -787,3 +787,17 @@ def test_unsupported_logs_do_not_start_recipe(sandbox: Path) -> None:
         result = run_lab(sandbox, "up", "actions", flag, env={"ACTION_LOG": str(action_log)})
         assert result.returncode != 0
         assert not action_log.exists()
+
+
+def test_guide_dispatches_explicit_recipe_without_running_lifecycle(sandbox: Path) -> None:
+    recipe = write_recipe(sandbox, "guided", actions_log=True)
+    with (recipe / "recipe.sh").open("a") as stream:
+        stream.write('\nrecipe_guide() { printf "guide:%s\\n" "$NAME"; }\n')
+    log = sandbox / "actions.log"
+    result = run_lab(sandbox, "guide", "guided", env={"ACTION_LOG": str(log)})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "guide:guided\n"
+    assert not log.exists()
+    write_recipe(sandbox, "no-guide")
+    result = run_lab(sandbox, "guide", "no-guide")
+    assert result.returncode != 0 and "has no guide" in result.stderr
