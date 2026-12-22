@@ -1,3 +1,7 @@
+# Official vision encoder on CPU: retain 64K context and GPU target/draft headroom.
+--mmproj
+/models/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf
+--no-mmproj-offload
 # Experimental rank-2 target LoRA; the official draft stays unchanged.
 --lora
 /models/abliteration-lora.gguf
@@ -34,6 +38,6 @@ deepseek
 --top-k
 64
 --metrics
-# Release model/draft/KV after 5 idle minutes; the next inference reloads them.
+# Release model/draft/vision/KV after 5 idle minutes; the next inference reloads them.
 --sleep-idle-seconds
 300

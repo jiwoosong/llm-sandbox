@@ -13,6 +13,7 @@ IMAGE="lab/$NAME"
 NETWORK="llm-sandbox"
 TARGET_FILE="Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
 DRAFT_FILE="dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+MMPROJ_FILE="mmproj-Muse-Glimmer-1.5-30B-INT4.gguf"
 ADAPTER_FILE="abliteration-lora.gguf"
 
 _glimmer_init() {
@@ -50,7 +51,7 @@ up() {
     local capability
     local -a server_args=()
     [[ "$data_dir" == /* ]] || { printf 'GLIMMER_DATA_DIR must be absolute\n' >&2; return 1; }
-    [[ -s "$data_dir/models/$TARGET_FILE" && -s "$data_dir/models/$DRAFT_FILE" && -s "$data_dir/models/$ADAPTER_FILE" && -s "$data_dir/api-key" ]] || {
+    [[ -s "$data_dir/models/$TARGET_FILE" && -s "$data_dir/models/$DRAFT_FILE" && -s "$data_dir/models/$MMPROJ_FILE" && -s "$data_dir/models/$ADAPTER_FILE" && -s "$data_dir/api-key" ]] || {
         printf 'Prepare first: python3 recipes/%s/prepare.py\n' "$NAME" >&2; return 1;
     }
     [[ "$(uname -m)" == x86_64 ]] || { printf 'This recipe requires an amd64 host\n' >&2; return 1; }
@@ -111,12 +112,13 @@ recipe_guide() {
     cat <<'EOF'
 Host setup (first time only):
   bash "recipes/$NAME/setup-host.sh"
-Prepare exact official target/draft + pinned abliteration LoRA and optional OpenCode:
+Prepare official target/draft/vision projector + pinned abliteration LoRA and optional OpenCode:
   python3 "recipes/$NAME/prepare.py" --opencode
   export TOOL_EVAL_API_KEY="$(cat "${GLIMMER_DATA_DIR:-$HOME/.cache/llm-sandbox/glimmer}/api-key")"
 Build, then launch separately:
   ./lab build "$NAME"
   ./lab up "$NAME" --follow
+Vision is enabled; the image encoder runs on CPU to leave room in 24GB VRAM.
 After 300 idle seconds the model sleeps; the next inference reloads it automatically.
 Ctrl+C ends logs only. When model loading completes:
   ./lab status "$NAME"

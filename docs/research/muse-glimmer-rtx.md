@@ -3,7 +3,7 @@ type: Research Note
 title: Muse Glimmer 1.5 RTX Build Pins
 description: glimmer-turbo source/patch/model compatibility and validation boundary for Ampere/Ada.
 tags: [research, muse-glimmer, glimmer-turbo, cuda, compatibility]
-timestamp: 2026-12-21
+timestamp: 2026-12-22
 ---
 
 # Muse Glimmer RTX Build Pins
@@ -27,6 +27,7 @@ Glimmer-turbo upstream은 RTX 3090에서 tuned compact INT4·fused operations·Q
 | Official model repo | `meta-models/Muse-Glimmer-1.5-30B-GGUF@916bf4e6737f6e99751310a7d4c569f21da516aa` |
 | INT4 target | 15,686,273,440 bytes; `ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91` |
 | INT4 DFlash2 | 1,883,980,192 bytes; `f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2` |
+| INT4 vision projector | 1,664,293,760 bytes; `7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827` |
 
 Two upstream patches must apply, in order, to the exact base commit. Docker build verifies each patch hash before `git apply --check`. It does not run upstream's installer, which combines GPU auto-detection, source build and model download. Source build and model preparation remain explicit independent steps.
 
@@ -72,6 +73,14 @@ Docker socket access is denied in this execution environment, and sudo is blocke
 
 The installed, pinned binary's `--help` rejects root `--model`; `run --help` explicitly supports `--model provider/model#variant`. Interactive launches use the generated config's top-level `model=glimmer/muse` and the recipe wrapper's `OPENCODE_CONFIG`. Use `recipes/$NAME/opencode project my-project` without `--model`. The same correction applies to the Basalt OpenCode guide. Checked actual version/help output with temporary XDG directories; model inference was not needed for this CLI correction.
 
+## Vision Enablement (2026-12-22)
+
+- All four recipes pin `mmproj-Muse-Glimmer-1.5-30B-INT4.gguf` at the same official revision as the target/draft. Downloaded the actual 1,664,293,760-byte file into the existing shared model cache and verified its SHA-256. Startup rejects a missing projector; old `--model-dir` imports containing only target/draft fetch the new sidecar while retaining base-file reuse and checksum validation.
+- Pinned `llama-server --help` supports `--mmproj` and `--no-mmproj-offload`. The pinned glimmer-turbo README reports only a quick image/video test and uses CPU projector offload disabled. We follow that mode to retain the existing 64K context on 24GB Ampere/Ada; target/draft generation remains on GPU. Source inspection shows image embeddings passing through speculative processing and `destroy()` frees the projector during idle sleep. This is compatibility evidence, not a completed CUDA/quality benchmark.
+- Prepared local and remote OpenCode model capabilities now accept `text,image` and output text. The pinned v2.5.1 attachment guide lists PNG/JPEG/GIF/WebP; no PDF/audio/video capability is advertised. Existing provider/model IDs, keys, ports and workspace behavior are unchanged.
+- Actual OpenCode 2.5.1 `run --standalone --model glimmer/muse --file attachment.png` completed against a temporary local mock OpenAI provider. Captured `/v1/chat/completions` contained a base64 PNG `image_url` part and the correct abliterated model ID. This verifies attachment transport, not Muse visual understanding.
+- Offline tests cover image capability in both generated client configs, required projector guards and CLI arguments across all four recipes, old two-file cache reuse, pinned projector/adapter fetch URLs, checksum failure and repeat prepare without downloads. Docker remains inaccessible, so real image answers, CPU/GPU vision latency, VRAM peaks and post-image DFlash2/idle-sleep behavior require validation after the host recreates its container. Runtime images do not need rebuilding for this argument/configuration change.
+
 ## Revalidation Triggers
 
 Change engine/base/patch pins, CUDA/driver, quant file/revision, GPU architecture, context/KV/slot count, draft tree settings, precision bits, reasoning defaults or OpenCode version → repeat the corresponding build, correctness and benchmark checks. Use identical prompts/sampling when comparing runs and report C1 separately from queued C2/C4.
@@ -86,3 +95,5 @@ Change engine/base/patch pins, CUDA/driver, quant file/revision, GPU architectur
 - [CUDA driver compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)
 
 - [Pinned adapter files and publisher instructions](https://huggingface.co/mrfakename/Muse-Glimmer-1.5-30B-abliterated/tree/ab706eaaf09371da243405ac1c270a35347b28ca)
+
+- [Pinned OpenCode 2.5.1 attachment formats and CLI-visible image handling](https://github.com/anomalyco/opencode/blob/v2.5.1/services/site/src/docs/content/attachments.mdx)

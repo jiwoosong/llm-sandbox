@@ -3,7 +3,7 @@ type: Guide
 title: Muse Glimmer 1.5 on RTX 3090 and 4090
 description: Official INT4 weights, pinned glimmer-turbo build and one-GPU DFlash2 serving.
 tags: [muse-glimmer, rtx, llama.cpp, dflash2, glimmer-turbo]
-timestamp: 2026-12-21
+timestamp: 2026-12-22
 ---
 
 # Muse Glimmer 1.5 / RTX
@@ -13,13 +13,13 @@ timestamp: 2026-12-21
 | RTX 3090 | `muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx3090` | `http://127.0.0.1:18100/v1` | `86-real` |
 | RTX 4090 | `muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx4090` | `http://127.0.0.1:18110/v1` | `89-real` |
 
-두 recipe는 Muse Glimmer **1.5 30B**의 공식 INT4-Q4_K 본체와 INT4 DFlash2를 사용한다. GPU 한 대에서 model + draft를 모두 offload한다. 기본 profile은 text/tool use, 64K context, Q8_0 KV, 한 slot, batch 1536, draft 최대 15 tokens, adaptive draft tree 최대 32 rows다. upstream의 3090 전용 compact INT4·fused kernels·draft-tree 경로를 사용하며 4090은 native Ada 코드로 빌드한다.
+두 recipe는 Muse Glimmer **1.5 30B**의 공식 INT4-Q4_K 본체와 INT4 DFlash2를 사용한다. GPU 한 대에서 model + draft를 모두 offload한다. 기본 profile은 text/image/tool use, 64K context, Q8_0 KV, 한 slot, batch 1536, draft 최대 15 tokens, adaptive draft tree 최대 32 rows다. upstream의 3090 전용 compact INT4·fused kernels·draft-tree 경로를 사용하며 4090은 native Ada 코드로 빌드한다.
 
 **여기서 최적화는 해당 fast path와 GPU별 native build를 뜻한다. 4090의 실측 최적값이나 두 GPU의 최고 속도를 확정한 것은 아니다.** upstream은 3090에서 측정했으며, 이 저장소의 두 CUDA 이미지 빌드·실기 추론·품질/속도 benchmark는 추가 검증이 필요하다. 기존 ARM64 DGX Spark recipe와는 별도의 amd64 recipe다.
 
 ## 최초 준비
 
-Ubuntu 24.04+ x86_64, Python 3.12+, NVIDIA driver 580+와 NVIDIA Container Toolkit을 사용한다. CUDA compiler는 Docker builder 안에 포함된다. 모델 두 파일은 합계 17,570,253,632 bytes (약 16.36GiB)이고, 별도로 CUDA image/build cache 공간이 필요하다. 전체 SSD 여유는 60GB 이상을 권장한다.
+Ubuntu 24.04+ x86_64, Python 3.12+, NVIDIA driver 580+와 NVIDIA Container Toolkit을 사용한다. CUDA compiler는 Docker builder 안에 포함된다. 공식 target·draft·vision projector 세 파일은 합계 19,234,547,392 bytes (약 17.91GiB)이고, 별도로 CUDA image/build cache 공간이 필요하다. 전체 SSD 여유는 60GB 이상을 권장한다.
 
 Repository root에서 일반 사용자로 실행한다.
 
@@ -51,13 +51,13 @@ python3 "recipes/$NAME/prepare.py"
 export TOOL_EVAL_API_KEY="$(cat "${GLIMMER_DATA_DIR:-$HOME/.cache/llm-sandbox/glimmer}/api-key")"
 ```
 
-기존 공식 파일을 재사용하려면 두 파일이 있는 directory를 지정한다.
+기존 공식 target/draft 파일을 재사용하려면 파일이 있는 directory를 지정한다. Projector도 있으면 함께 재사용하며, 이전 text-only 구성처럼 projector가 없으면 해당 파일만 추가로 다운로드한다.
 
 ```bash
 python3 "recipes/$NAME/prepare.py" --model-dir /path/to/official-ggufs
 ```
 
-File size와 SHA-256 검증 후 같은 filesystem이면 hard link, 다르면 임시 파일에 복사한 뒤 확정한다. 다운로드는 `.part`에서 재개하며 model/draft가 모두 필요하다. 다른 quant 파일로 이름만 바꾸면 checksum 검증이 실패한다. 이 fast path는 정확히 pin한 official INT4 pack의 block layout을 전제로 한다. 준비 파일은 `~/.cache/llm-sandbox/glimmer` 아래에 저장하며 3090·4090 recipe가 같은 파일과 키를 공유할 수 있다.
+File size와 SHA-256 검증 후 같은 filesystem이면 hard link, 다르면 임시 파일에 복사한 뒤 확정한다. 다운로드는 `.part`에서 재개하며 target/draft/projector가 모두 필요하다. 다른 quant 파일로 이름만 바꾸면 checksum 검증이 실패한다. 이 fast path는 정확히 pin한 official INT4 pack의 block layout을 전제로 한다. 준비 파일은 `~/.cache/llm-sandbox/glimmer` 아래에 저장하며 3090·4090 recipe가 같은 파일과 키를 공유할 수 있다.
 
 ## Build / up / logs / down
 
@@ -96,7 +96,7 @@ GPU를 다른 실험에 넘길 때:
 
 ## 5분 유휴 시 VRAM 반환
 
-원본·abliterated의 RTX 3090/4090 **네 recipe 모두** `serve.args`에 native `--sleep-idle-seconds 300`을 설정한다. 처리 중인 요청이 없는 유휴 상태가 300초 이어지면 target·DFlash2 draft·LoRA(변형)·KV 등 모델 리소스를 해제한다. 컨테이너와 HTTP endpoint는 계속 실행되며 다음 추론 요청이 들어오면 기존 파일에서 자동으로 다시 로드한다. 절전 후 첫 응답에는 로딩 시간이 추가된다. 다운로드한 weights·API key·OpenCode workspace는 유지한다.
+원본·abliterated의 RTX 3090/4090 **네 recipe 모두** `serve.args`에 native `--sleep-idle-seconds 300`을 설정한다. 처리 중인 요청이 없는 유휴 상태가 300초 이어지면 target·DFlash2 draft·vision projector·LoRA(변형)·KV 등 모델 리소스를 해제한다. 컨테이너와 HTTP endpoint는 계속 실행되며 다음 추론 요청이 들어오면 기존 파일에서 자동으로 다시 로드한다. 절전 후 첫 응답에는 로딩 시간이 추가된다. 다운로드한 weights·API key·OpenCode workspace는 유지한다.
 
 Docker healthcheck의 `/health`와 `lab status`가 사용하는 `/v1/models`는 절전 중에도 응답하고 모델을 깨우지 않는다. 따라서 `status` 성공은 API가 살아 있다는 뜻이며 VRAM에 모델이 상주한다는 뜻은 아니다. `/props`의 `is_sleeping`과 로그의 `entering/exiting sleeping state`로 상태를 확인할 수 있다. 실제 GPU에서의 VRAM 회수량과 재로딩 시간은 아직 실측하지 않았다.
 
@@ -121,7 +121,7 @@ Upstream의 262K 시작값보다 작은 64K를 기본으로 두어 VRAM 여유�
 
 `GLIMMER_ATTN_W8=1`은 다른 attention schedule이며 upstream의 3090 간에도 결과가 달랐다. `GGML_CUDA_U4_BITS=16`은 compact INT4 activation 경로의 정밀도 비교용이다. 이 값은 recipe 파일을 편집하고 동일한 benchmark로 비교한다. 실측 없이 4090에 더 빠르다고 가정하지 않는다. 한 slot에서 draft tree를 사용하며 slot을 늘리면 upstream은 plain draft 경로로 fallback한다.
 
-Template 기본 reasoning은 `high`다. 공식 1.5 template가 지원하는 low/medium/high/xhigh를 사용한다. 일반 sampling은 temperature 1, top-p 0.95, top-k 64이며 benchmark profile가 지정한 값은 이를 override한다. 이 text profile에는 vision projector가 포함되지 않는다.
+Template 기본 reasoning은 `high`다. 공식 1.5 template가 지원하는 low/medium/high/xhigh를 사용한다. 일반 sampling은 temperature 1, top-p 0.95, top-k 64이며 benchmark profile가 지정한 값은 이를 override한다. 원본·abliterated 모두 pinned vision projector를 사용한다. 기본 `--no-mmproj-offload`는 비전 인코더를 CPU에서 실행해 24GB 카드의 기존 64K context·target·draft를 위한 VRAM 여유를 유지한다. 텍스트 생성은 계속 GPU를 사용하며 CPU 이미지 인코딩은 느릴 수 있다.
 
 ## OpenCode / Tailscale
 
@@ -144,6 +144,35 @@ python3 "recipes/$NAME/prepare.py" --clients-only --tailscale-dns your-pc.your-t
 
 Funnel은 사용하지 않는다. 생성된 `opencode-remote.json`과 본인 key를 원격 client에 적용하고 `LOCAL_GLIMMER_API_KEY`를 설정한다. 모델 추론은 GPU host에서, 파일/명령 실행은 client에서 수행된다. 필요하면 [기존 RTX host·Tailscale 절차](rtx.md)도 참고한다.
 
+## 이미지 첨부와 기존 설치 업데이트
+
+원본·abliterated의 3090/4090 recipe 모두 `--mmproj /models/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf`를 사용하고 OpenCode input capability를 `text,image`로 등록한다. Projector는 공식 INT4 pack과 같은 revision에서 고정하며 파일 크기는 **1,664,293,760 bytes (약 1.66GB / 1.55GiB)**다. 네 recipe가 같은 cache의 한 파일을 공유한다. 기존 target/draft와 LoRA를 다시 다운로드하지 않는다.
+
+기존 설치를 비전 구성으로 전환하는 4090 abliterated 예시다. 원본 또는 3090을 쓰면 `NAME`을 해당 recipe로 바꾼다. 이미지 재빌드는 필요 없다.
+
+```bash
+git pull --ff-only
+NAME=muse-glimmer-1.5-30b-abliterated-glimmer-turbo-int4-dflash2-rtx4090
+python3 "recipes/$NAME/prepare.py"
+./lab down "$NAME"
+./lab up "$NAME" --follow
+# 로드 완료 후 Ctrl+C로 로그만 종료하고 OpenCode를 새로 실행한다.
+"recipes/$NAME/opencode" project my-project
+```
+
+OpenCode 화면에서 Attach file, 이미지 붙여넣기 또는 drag-and-drop을 지원하는 client로 PNG/JPEG/GIF/WebP를 첨부한다. SVG는 text로 취급하며 PDF·audio·video 입력은 이번 OpenCode 모델 설정에 등록하지 않았다. 첨부 파일은 OpenCode가 이미지 데이터로 API에 전달하므로 LLM 컨테이너에 사용자 프로젝트를 mount할 필요가 없다. 첨부한 이미지의 내용이 실제 답변에 반영되는지 확인한다.
+
+CLI에서도 설치된 OpenCode 2.5.1의 `run --file`로 확인할 수 있다. `--model`은 일반 화면 실행에 붙이지 않는다.
+
+```bash
+"recipes/$NAME/opencode" run --model glimmer/muse \
+  --file /absolute/path/to/image.png "첨부 이미지에 무엇이 보이는지 설명해 줘."
+```
+
+비전 인코더 GPU offload를 시험하려면 `serve.args`의 `--no-mmproj-offload`를 `--mmproj-offload`로 바꾸고 `down`/`up`한다. 이미지 인코더 weights·버퍼와 이미지 토큰 처리의 VRAM 사용량을 확인한다. 두 카드의 최고 성능 설정이나 CPU/GPU 이미지 지연 시간은 아직 실측하지 않았다. Context·Q8 KV·단일 slot·DFlash2·abliteration LoRA·300초 절전 설정은 유지한다. 절전 시 projector도 해제되며 다음 추론에 함께 로드된다.
+
+API URL·model ID·인증 키·Tailscale handler는 유지한다. 원격 OpenCode용 template는 기존 hostname으로 `prepare.py --clients-only --tailscale-dns your-pc.your-tailnet.ts.net`을 다시 실행해 이미지 capability를 반영한다.
+
 ## Abliterated LoRA
 
 공식 INT4 본체에 [mrfakename의 rank-2 abliteration LoRA](https://huggingface.co/mrfakename/Muse-Glimmer-1.5-30B-abliterated/tree/ab706eaaf09371da243405ac1c270a35347b28ca)를 적용하는 실험용 변형이다. 거절 응답을 줄이도록 수정한 제3자 adapter이며, 코딩·추론 품질이나 속도가 원본과 같다는 검증은 아직 없다. 기존 공식 recipe는 그대로 유지한다.
@@ -153,7 +182,7 @@ Funnel은 사용하지 않는다. 생성된 `opencode-remote.json`과 본인 key
 | RTX 3090 | `muse-glimmer-1.5-30b-abliterated-glimmer-turbo-int4-dflash2-rtx3090` | `http://127.0.0.1:18101/v1` |
 | RTX 4090 | `muse-glimmer-1.5-30b-abliterated-glimmer-turbo-int4-dflash2-rtx4090` | `http://127.0.0.1:18111/v1` |
 
-원본·변형은 같은 `GLIMMER_DATA_DIR`의 official target/draft 및 API key를 재사용한다. 추가 다운로드는 15,563,232 bytes의 `abliteration-lora.gguf`이며 revision·size·SHA-256을 `model.json`에 고정했다. `--model-dir`는 기존 공식 target/draft만 가져오며 LoRA는 별도 pinned source에서 받는다. OpenCode config는 recipe별로 나뉘고 workspace 규칙은 동일하다.
+원본·변형은 같은 `GLIMMER_DATA_DIR`의 official target/draft 및 API key를 재사용한다. 원본에 대한 변형의 추가 파일은 15,563,232 bytes의 `abliteration-lora.gguf`이며 revision·size·SHA-256을 `model.json`에 고정했다. 비전 projector는 원본과 공유한다. 이전 text-only 설치에서는 projector 약 1.66GB가 한 번 추가된다. `--model-dir`는 기존 공식 GGUF를 가져오며 LoRA는 별도 pinned source에서 받는다. OpenCode config는 recipe별로 나뉘고 workspace 규칙은 동일하다.
 
 최초 host setup은 위 절차와 같다. 다음은 **4090** 예시이며, 3090 PC에서는 마지막 `rtx4090`을 `rtx3090`으로 바꾸고 원본 recipe도 해당 GPU 이름으로 지정한다.
 

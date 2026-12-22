@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download official model/drafter plus a pinned abliteration LoRA and prepare private client config; never launch a workload."""
+"""Download official model/drafter/vision projector plus a pinned abliteration LoRA and prepare private client config; never launch a workload."""
 import argparse
 import hashlib
 import json
@@ -37,8 +37,8 @@ def fetch(url, path, expected):
 
 
 def client_config(name, base_url, key, context):
-    model = {'modelID': name, 'name': 'Muse Glimmer 1.5 30B Abliterated INT4 + DFlash2',
-             'capabilities': {'tools': True, 'reasoning': {'supported': True}, 'input': ['text'], 'output': ['text']},
+    model = {'modelID': name, 'name': 'Muse Glimmer 1.5 30B Abliterated INT4 + DFlash2 + Vision',
+             'capabilities': {'tools': True, 'reasoning': {'supported': True}, 'input': ['text', 'image'], 'output': ['text']},
              'compatibility': {'reasoningField': 'reasoning_content', 'maxTokensField': 'max_tokens'},
              'limit': {'context': context, 'output': 8192},
              'body': {'reasoning_effort': 'high', 'temperature': 1.0, 'top_p': 0.95, 'top_k': 64},
@@ -52,7 +52,7 @@ def client_config(name, base_url, key, context):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--clients-only', action='store_true', help='Generate key/config without downloading weights')
-    parser.add_argument('--model-dir', type=Path, help='Reuse the official target/draft files from this directory')
+    parser.add_argument('--model-dir', type=Path, help='Reuse official GGUFs; download the projector if absent from this directory')
     parser.add_argument('--opencode', action='store_true', help='Download pinned OpenCode 2.5.1 into the cache')
     parser.add_argument('--tailscale-dns', help='Generate a remote config for this tailnet DNS name')
     args = parser.parse_args()
@@ -74,22 +74,24 @@ def main():
         models = root / 'models'; models.mkdir(exist_ok=True)
         for file in lock['files']:
             target = models / file['filename']
-            # --model-dir reuses official target/draft only; the third-party LoRA has its own source.
+            # --model-dir can reuse official GGUFs; the third-party LoRA has its own source.
             if args.model_dir and not target.exists() and 'repo' not in file:
                 original = args.model_dir.expanduser().resolve() / file['filename']
-                verify(original, file)
-                try:
-                    os.link(original, target)
-                except OSError:
-                    with tempfile.NamedTemporaryFile(dir=models, prefix='.model-copy-', delete=False) as stream:
-                        temporary = Path(stream.name)
-                        try:
-                            with original.open('rb') as source:
-                                shutil.copyfileobj(source, stream)
-                        except BaseException:
-                            temporary.unlink(missing_ok=True)
-                            raise
-                    temporary.replace(target)
+                # Existing imports may only contain the target and draft; fetch the new projector separately.
+                if original.exists() or not file['filename'].startswith('mmproj-'):
+                    verify(original, file)
+                    try:
+                        os.link(original, target)
+                    except OSError:
+                        with tempfile.NamedTemporaryFile(dir=models, prefix='.model-copy-', delete=False) as stream:
+                            temporary = Path(stream.name)
+                            try:
+                                with original.open('rb') as source:
+                                    shutil.copyfileobj(source, stream)
+                            except BaseException:
+                                temporary.unlink(missing_ok=True)
+                                raise
+                        temporary.replace(target)
             repo = file.get('repo', lock['repo'])
             revision = file.get('revision', lock['revision'])
             url = 'https://huggingface.co/' + repo + '/resolve/' + revision + '/' + file['filename']
