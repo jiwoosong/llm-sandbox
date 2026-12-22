@@ -4,12 +4,14 @@ import argparse
 import base64
 import json
 import os
+import shutil
 from pathlib import Path
 import struct
 import subprocess
 import threading
 import time
 import urllib.request
+import urllib.error
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,8 +39,12 @@ def api(url, key, body=None, timeout=300):
     request = urllib.request.Request(url, data=data, headers={
         'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with http.open(request, timeout=timeout) as response:
-        return json.load(response)
+    try:
+        with http.open(request, timeout=timeout) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        detail = error.read(4096).decode(errors='replace')
+        raise RuntimeError(f'HTTP {error.code} at {url}: {detail}') from error
 
 
 def sample_memory(gpu, pids, env):
@@ -52,6 +58,16 @@ def sample_memory(gpu, pids, env):
         if pid.isdigit() and int(pid) in pids and memory.isdigit():
             used += int(memory)
     return total, used
+
+
+def save_diagnostics(docker, name, env, path):
+    parts = []
+    for args in (['inspect', '--format', '{{json .State}}', name],
+                 ['logs', '--timestamps', '--tail', '300', name]):
+        completed = subprocess.run(docker + args, env=env, text=True, check=False,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        parts.append(' '.join(args) + '\n' + completed.stdout)
+    path.write_text('\n'.join(parts))
 
 
 def main():
@@ -87,16 +103,20 @@ def main():
                 raise RuntimeError(f'Prepare first: python3 recipes/{name}/prepare.py')
         if not args.skip_build:
             run([str(ROOT / 'lab'), 'build', name], env)
-    report = {'gpu': args.gpu, 'capability': capability, 'context': 524288,
+    report = {'run_id': time.time_ns(), 'gpu': args.gpu, 'capability': capability, 'context': 524288,
               'budget_gib': args.budget_gib, 'sampling_seconds': 0.2,
               'scope': 'configured 512K window, synthetic prefill and one 1024px image; not full-window quality',
               'runs': []}
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    if args.output.exists():
+        archive = args.output.with_name(args.output.stem + '-' + str(time.time_ns()) + '.json')
+        shutil.copy2(args.output, archive)
+        print('Previous report preserved:', archive, flush=True)
     try:
         for name in names:
             run([str(ROOT / 'lab'), 'down', name], env)
         for name in names:
-            row = {'recipe': name, 'model_peak_mib': 0, 'gpu_total_peak_mib': 0}
+            row = {'recipe': name, 'stage': 'startup', 'model_peak_mib': 0, 'gpu_total_peak_mib': 0}
             report['runs'].append(row)
             pids = set()
             stop = threading.Event()
@@ -113,6 +133,7 @@ def main():
             thread = threading.Thread(target=monitor, daemon=True)
             thread.start()
             try:
+                row['gpu_baseline_mib'] = sample_memory(args.gpu, set(), env)[0]
                 run([str(ROOT / 'lab'), 'up', name], env)
                 listing = run(docker + ['top', name, '-eo', 'pid'], env, True)
                 pids.update(int(line.strip()) for line in listing.splitlines() if line.strip().isdigit())
@@ -122,19 +143,22 @@ def main():
                     try:
                         api(base + '/v1/models', key, timeout=3)
                         break
-                    except Exception:
+                    except Exception as error:
+                        row['last_readiness_error'] = str(error)
                         alive = run(docker + ['inspect', '--format', '{{.State.Running}}', name], env, True).strip()
                         if alive != 'true' or time.monotonic() > deadline:
-                            raise RuntimeError('Server did not become ready; inspect ./lab logs ' + name)
+                            raise RuntimeError('Server did not become ready; inspect the saved diagnostic_log')
                         time.sleep(1)
                 props = api(base + '/props', key)
                 row['context'] = props['default_generation_settings']['n_ctx']
                 row['vision'] = props['modalities']['vision']
                 assert row['context'] == 524288 and row['vision'], 'Wrong window or missing vision'
                 common = {'model': name, 'reasoning_effort': 'low', 'stream': False}
+                row['stage'] = 'prefill'
                 response = api(base + '/v1/chat/completions', key, dict(common, max_tokens=1, messages=[{
                     'role': 'user', 'content': 'hello ' * args.prompt_tokens + '\nReply OK.'}]))
                 row['prefill_usage'] = response.get('usage', {})
+                row['stage'] = 'image'
                 start = time.monotonic()
                 response = api(base + '/v1/chat/completions', key, dict(common, max_tokens=512, messages=[{
                     'role': 'user', 'content': [
@@ -144,6 +168,7 @@ def main():
                 row['image_response'] = response['choices'][0]['message'].get('content', '')
                 row['colors_present'] = all(color in row['image_response'].lower() for color in ('red', 'green', 'blue', 'yellow'))
                 time.sleep(1)
+                row['stage'] = 'complete'
             except Exception as error:
                 row['error'] = str(error)
             finally:
@@ -154,6 +179,12 @@ def main():
                 row['under_20_decimal_gb'] = 0 < row['model_peak_decimal_gb'] <= 20
                 row['budget_pass'] = (not row.get('error') and not errors and row.get('colors_present', False)
                                       and 0 < row['model_peak_mib'] <= args.budget_gib * 1024)
+                log = args.output.with_name(args.output.stem + '-' + str(report['run_id']) + '.' + name + '.log')
+                try:
+                    save_diagnostics(docker, name, env, log)
+                    row['diagnostic_log'] = str(log)
+                except Exception as error:
+                    row['diagnostic_error'] = str(error)
                 run([str(ROOT / 'lab'), 'down', name], env)
                 args.output.write_text(json.dumps(report, indent=2) + '\n')
                 print(json.dumps(row), flush=True)

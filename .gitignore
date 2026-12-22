@@ -14,3 +14,7 @@ results/raw/*
 bench/private/*
 !bench/private/.gitkeep
 bench/profiles/local-*.args
+
+# Local GPU diagnostics; reviewed summaries belong in docs/research.
+results/muse-vision-gpu*.json
+results/muse-vision-gpu*.log

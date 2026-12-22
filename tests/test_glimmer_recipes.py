@@ -199,8 +199,8 @@ pathlib.Path(args[args.index('--output')+1]).write_text(payloads[args[-1].rsplit
     assert bad.returncode!=0 and 'SHA-256 mismatch' in bad.stderr
 
 
-@pytest.mark.parametrize('peak,passes', [(20480, True), (20481, False)])
-def test_gpu_vision_runner_records_budget_and_cleans_up(tmp_path, monkeypatch, peak, passes):
+@pytest.mark.parametrize('peak,passes,ready', [(20480, True, True), (20481, False, True), (19000, False, False)])
+def test_gpu_vision_runner_records_budget_and_cleans_up(tmp_path, monkeypatch, peak, passes, ready):
     functions=runpy.run_path(str(ROOT/'scripts/verify-muse-vision.py'))
     scope=functions['main'].__globals__
     cache=tmp_path/'cache';(cache/'models').mkdir(parents=True)
@@ -218,13 +218,15 @@ def test_gpu_vision_runner_records_budget_and_cleans_up(tmp_path, monkeypatch, p
         calls.append(argv)
         if 'compute_cap' in ' '.join(argv):return '8.9\n'
         if 'top' in argv:return 'PID\n123\n'
-        if 'inspect' in argv:return 'true\n'
+        if 'inspect' in argv:return 'true\n' if ready else 'false\n'
         return ''
     def request(url,key,body=None,timeout=300):
         assert key=='test-only-key'
         if url.endswith('/props'):
             return {'default_generation_settings':{'n_ctx':524288},'modalities':{'vision':True}}
-        if url.endswith('/models'):return {'data':[]}
+        if url.endswith('/models'):
+            if not ready:raise OSError('server exited during startup')
+            return {'data':[]}
         if isinstance(body['messages'][0]['content'],list):
             image=body['messages'][0]['content'][1]['image_url']['url']
             assert image.startswith('data:image/png;base64,')
@@ -234,8 +236,10 @@ def test_gpu_vision_runner_records_budget_and_cleans_up(tmp_path, monkeypatch, p
     monkeypatch.setitem(scope,'run',command)
     monkeypatch.setitem(scope,'api',request)
     monkeypatch.setitem(scope,'sample_memory',lambda gpu,pids,env:(23000,peak if 123 in pids else 0))
+    monkeypatch.setitem(scope,'save_diagnostics',lambda docker,name,env,path:path.write_text('saved before cleanup'))
     import sys
     report=tmp_path/'report.json'
+    report.write_text('{"previous":true}')
     monkeypatch.setattr(sys,'argv',['verify-muse-vision.py','--skip-build','--output',str(report)])
     if passes: functions['main']()
     else:
@@ -244,7 +248,30 @@ def test_gpu_vision_runner_records_budget_and_cleans_up(tmp_path, monkeypatch, p
     result=json.loads(report.read_text())
     assert len(result['runs'])==2
     for row in result['runs']:
-        assert row['context']==524288 and row['vision'] and row['colors_present']
-        assert row['model_peak_mib']==peak and row['gpu_total_peak_mib']==23000
+        if ready:
+            assert row['context']==524288 and row['vision'] and row['colors_present']
+            assert row['model_peak_mib']==peak and row['gpu_total_peak_mib']==23000
+            assert row['stage']=='complete'
+        else:
+            assert row['stage']=='startup' and 'Server did not become ready' in row['error']
+        assert row['gpu_baseline_mib']==23000
+        assert Path(row['diagnostic_log']).read_text()=='saved before cleanup'
         assert bool(row['budget_pass']) is passes
+    archive=list(tmp_path.glob('report-*.json'))
+    assert len(archive)==1 and json.loads(archive[0].read_text())=={'previous':True}
     assert calls[-2:]==[[str(tmp_path/'lab'),'down',name] for name in (NAMES[1],ABLITERATED[1])]
+
+
+def test_gpu_vision_diagnostics_save_state_and_logs_without_container_config(tmp_path, monkeypatch):
+    functions=runpy.run_path(str(ROOT/'scripts/verify-muse-vision.py'))
+    calls=[]
+    from types import SimpleNamespace
+    def command(argv,**kwargs):
+        calls.append(argv)
+        return SimpleNamespace(stdout='CUDA allocation failed' if 'logs' in argv else '{"ExitCode":1}',returncode=0)
+    monkeypatch.setattr(subprocess,'run',command)
+    path=tmp_path/'startup.log'
+    functions['save_diagnostics'](['docker'],'test-model',{},path)
+    assert 'CUDA allocation failed' in path.read_text() and 'ExitCode' in path.read_text()
+    assert calls[0]==['docker','inspect','--format','{{json .State}}','test-model']
+    assert calls[1]==['docker','logs','--timestamps','--tail','300','test-model']

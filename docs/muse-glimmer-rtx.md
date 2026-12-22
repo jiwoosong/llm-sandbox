@@ -184,7 +184,7 @@ python3 scripts/verify-muse-vision.py --sudo --gpu 0
 
 스크립트는 `/props`에서 524288 context와 vision capability를 확인하고, 기본 약 20K tokens의 synthetic prefill 및 1024×1024 사분면 이미지로 실제 답변을 요청한다. 서버의 host PID별 VRAM과 GPU 전체 사용량을 약 0.2초 간격으로 표본 측정한다. 결과는 `results/muse-vision-gpu.json`에 저장하며 이 파일은 benchmark catalog에 자동 등록하지 않는다.
 
-기본 판정은 **서버 프로세스 20GiB(20480MiB)**이고 `--budget-gib`로 바꿀 수 있다. 혼동을 피하도록 십진 20GB(20,000,000,000 bytes) 이하 여부와 desktop/다른 workload를 포함한 전체 GPU peak도 별도 기록한다. Context/vision/색상 답변/메모리 판정이 실패하면 스크립트는 non-zero로 끝난다. 에러 보고서도 남긴다. 테스트 후 사용할 모델은 `./lab up "$NAME"`으로 다시 시작한다.
+기본 판정은 **서버 프로세스 20GiB(20480MiB)**이고 `--budget-gib`로 바꿀 수 있다. 혼동을 피하도록 십진 20GB(20,000,000,000 bytes) 이하 여부와 desktop/다른 workload를 포함한 전체 GPU peak도 별도 기록한다. Context/vision/색상 답변/메모리 판정이 실패하면 스크립트는 non-zero로 끝난다. 컨테이너를 정리하기 전에 상태·오류 로그를 별도 파일에 보존하고 JSON의 `diagnostic_log`에 경로를 기록한다. 시작 전 GPU 점유와 실패 단계도 저장하며 이전 보고서·로그는 덮어쓰지 않는다. 같은 이미지를 재시험할 때는 `--skip-build`를 추가한다. 테스트 후 사용할 모델은 `./lab up "$NAME"`으로 다시 시작한다.
 
 이는 512K **window 설정·할당**과 해당 테스트 workload에 대한 검증이다. 기본 테스트만으로 512K를 실제로 채운 prompt의 품질·속도·최대 메모리까지 검증했다고 해석하지 않는다. 긴 prefill을 별도로 시도하려면 `--prompt-tokens 500000`을 사용하며 시간이 많이 걸릴 수 있다. 3090과 4090은 각 host에서 따로 측정한다.
 

@@ -87,6 +87,12 @@ The installed, pinned binary's `--help` rejects root `--model`; `run --help` exp
 - The 512K candidate retains Q8 KV and DFlash2, explicitly enables GPU mmproj and mask-free attention, and reduces batch/microbatch/image prefill sizes to 512/256/512 to reduce temporary buffers. The server process memory target is not yet achieved by evidence. No automatic CPU-vision fallback or context reduction is used to claim compliance.
 - A standard-library host runner builds/tests both variants for the detected sm_86/sm_89 device and records sampled model-process and total GPU peaks, image answers, 512K properties and budget failures. Offline checks cover its 20GiB boundary and cleanup; default prefill is approximately 20K tokens, distinct from full-window quality testing. Actual GPU reports are still pending because the agent has neither Docker socket permission nor sudo elevation (`no_new_privs`), and no host CUDA compiler is installed.
 
+## First RTX 4090 Host Attempt (2026-12-22)
+
+Both variants failed during server startup before `/props`, text prefill or image inference completed. Observed sampled process peaks were 19,646 / 19,670 MiB (19.19 / 19.21 GiB); whole-GPU peaks were 23,664 / 23,579 MiB. These are incomplete startup observations, not operational VRAM or successful budget results. They exceed decimal 20GB even though they are below 20GiB. The user reported another GPU workload was running during the attempt; that alone does not establish the failure cause.
+
+The initial runner removed containers without preserving their detailed startup logs. The runner now archives previous reports and captures container state/logs before cleanup, records baseline GPU memory and failure stage, and tests this failure path. A no-rebuild retry after the other workload ended is pending. No successful GPU vision/512K/budget result is claimed and the PR remains draft.
+
 ## Revalidation Triggers
 
 Change engine/base/patch pins, CUDA/driver, quant file/revision, GPU architecture, context/KV/slot count, draft tree settings, precision bits, reasoning defaults or OpenCode version → repeat the corresponding build, correctness and benchmark checks. Use identical prompts/sampling when comparing runs and report C1 separately from queued C2/C4.
