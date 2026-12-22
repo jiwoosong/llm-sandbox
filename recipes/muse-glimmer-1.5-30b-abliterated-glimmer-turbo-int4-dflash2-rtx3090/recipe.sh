@@ -76,7 +76,7 @@ up() {
         -p '127.0.0.1:18101:8080' \
         --mount "type=bind,src=$data_dir/models,dst=/models,readonly" \
         --mount "type=bind,src=$data_dir/api-key,dst=/run/secrets/glimmer-api-key,readonly" \
-        --env SPEC_TREE_N=32 --env SPEC_TREE_GROW=0.01,0.5,0.8 \
+        --env SPEC_TREE_N=32 --env SPEC_TREE_GROW=0.01,0.5,0.8,0.1 \
         --env GLIMMER_ATTN_W8=0 --env GGML_CUDA_U4_BITS=12 --env GLIMMER_MASK_FREE=1 \
         --health-cmd 'curl --fail --silent http://127.0.0.1:8080/health >/dev/null' \
         --health-interval 5s --health-timeout 3s --health-start-period 120s --health-retries 12 \

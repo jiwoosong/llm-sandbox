@@ -91,6 +91,8 @@ exec "$@"
     assert 'SPEC_TREE_N=32' in run and 'GLIMMER_ATTN_W8=0' in run and 'GGML_CUDA_U4_BITS=12' in run
     assert run[run.index('--cache-type-k')+1]=='q8_0' and run[run.index('--parallel')+1]=='1'
     assert run[run.index('--spec-type')+1]=='draft-dflash'
+    assert run[run.index('--cache-type-k-draft')+1]=='q8_0' and run[run.index('--cache-type-v-draft')+1]=='q8_0'
+    assert 'SPEC_TREE_GROW=0.01,0.5,0.8,0.1' in run
     assert run[run.index('--ctx-size')+1]=='524288' and run[run.index('--batch-size')+1]=='512'
     assert run[run.index('--ubatch-size')+1]=='256' and 'GLIMMER_MASK_FREE=1' in run
     assert run[run.index('--mmproj')+1]=='/models/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf'
@@ -218,6 +220,7 @@ def test_gpu_vision_runner_records_budget_and_cleans_up(tmp_path, monkeypatch, p
         calls.append(argv)
         if 'compute_cap' in ' '.join(argv):return '8.9\n'
         if 'top' in argv:return 'PID\n123\n'
+        if 'image' in argv and 'inspect' in argv:return functions['MASK_FREE_SHA256']+'\n'
         if 'inspect' in argv:return 'true\n' if ready else 'false\n'
         return ''
     def request(url,key,body=None,timeout=300):
@@ -275,3 +278,16 @@ def test_gpu_vision_diagnostics_save_state_and_logs_without_container_config(tmp
     assert 'CUDA allocation failed' in path.read_text() and 'ExitCode' in path.read_text()
     assert calls[0]==['docker','inspect','--format','{{json .State}}','test-model']
     assert calls[1]==['docker','logs','--timestamps','--tail','300','test-model']
+
+
+@pytest.mark.parametrize('name', NAMES+ABLITERATED)
+def test_glimmer_build_applies_all_three_required_upstream_patches(name):
+    text=(ROOT/'recipes'/name/'Dockerfile').read_text()
+    offsets=[]
+    for filename in ('glimmer-turbo.patch','glimmer-w8-attn.patch','glimmer-mask-free-attn.patch'):
+        assert '/patches/'+filename in text
+        assert 'git apply --check /tmp/'+filename in text
+        offsets.append(text.index('git apply /tmp/'+filename))
+    assert offsets==sorted(offsets)
+    assert '77a196d353d9cec69b3dc214eacd040d7d56b65f83437f13d86e4478efd92ec6' in text
+    assert 'io.llm-sandbox.glimmer.mask-free-sha256' in text

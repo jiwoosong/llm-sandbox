@@ -15,6 +15,7 @@ import urllib.error
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
+MASK_FREE_SHA256 = '77a196d353d9cec69b3dc214eacd040d7d56b65f83437f13d86e4478efd92ec6'
 
 
 def image_fixture():
@@ -103,6 +104,10 @@ def main():
                 raise RuntimeError(f'Prepare first: python3 recipes/{name}/prepare.py')
         if not args.skip_build:
             run([str(ROOT / 'lab'), 'build', name], env)
+        stamp = run(docker + ['image', 'inspect', '--format',
+                    '{{index .Config.Labels "io.llm-sandbox.glimmer.mask-free-sha256"}}', 'lab/' + name], env, True).strip()
+        if stamp != MASK_FREE_SHA256:
+            raise RuntimeError('Image lacks the required mask-free patch; rerun without --skip-build')
     report = {'run_id': time.time_ns(), 'gpu': args.gpu, 'capability': capability, 'context': 524288,
               'budget_gib': args.budget_gib, 'sampling_seconds': 0.2,
               'scope': 'configured 512K window, synthetic prefill and one 1024px image; not full-window quality',

@@ -22,6 +22,7 @@ Glimmer-turbo upstream은 RTX 3090에서 tuned compact INT4·fused operations·Q
 | llama.cpp base | `e922afc6eaafefa3aafe1ef5a806643171b46841` |
 | main patch SHA-256 | `b91b6654a6ca18e773630da09d2fc0f545e017cfa18bd279f58242223ba1cc56` |
 | W8 patch SHA-256 | `94a7385f20fa910a542d202cd8a66faa1a749a60e6b6011c59d8a91bc173bbaf` |
+| mask-free patch SHA-256 | `77a196d353d9cec69b3dc214eacd040d7d56b65f83437f13d86e4478efd92ec6` |
 | CUDA devel | `13.0.2-devel-ubuntu24.04@sha256:5dc1bca23d05bd37b011be68ec470c03b403a5da07ec3a86e41af9470e9d0cc6` |
 | CUDA runtime | `13.0.2-runtime-ubuntu24.04@sha256:6a0e31b59e70890446f2c17356d6efc0d54260090a8c63d6ca7c2ad049db95d2` |
 | Official model repo | `meta-models/Muse-Glimmer-1.5-30B-GGUF@916bf4e6737f6e99751310a7d4c569f21da516aa` |
@@ -29,7 +30,7 @@ Glimmer-turbo upstream은 RTX 3090에서 tuned compact INT4·fused operations·Q
 | INT4 DFlash2 | 1,883,980,192 bytes; `f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2` |
 | INT4 vision projector | 1,664,293,760 bytes; `7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827` |
 
-Two upstream patches must apply, in order, to the exact base commit. Docker build verifies each patch hash before `git apply --check`. It does not run upstream's installer, which combines GPU auto-detection, source build and model download. Source build and model preparation remain explicit independent steps.
+All three upstream patches must apply, in order (turbo, W8, mask-free), to the exact base commit. Docker build verifies each patch hash before `git apply --check`. It does not run upstream's installer, which combines GPU auto-detection, source build and model download. Source build and model preparation remain explicit independent steps.
 
 ## GPU and Runtime Choices
 
@@ -45,7 +46,7 @@ Two upstream patches must apply, in order, to the exact base commit. Docker buil
 ## Validation Performed
 
 - Official HF model sizes/SHA-256 and revisions checked; no full target/draft model download was performed here.
-- Both patches applied cleanly to the pinned base, including `--check` before application.
+- All three required patches applied cleanly to the pinned base, including `--check` before application.
 - Patched source built successfully in CPU-only mode with GCC; `llama-server --help` accepted every selected option name.
 - Upstream `test-tree` passed on its toy Muse model; `test-tree-sampling 5000 8 1` returned OK. These validate the exercised CPU tree path only, not CUDA kernel numerical parity or real model quality.
 - Actual OpenCode 2.5.1 standalone config loading confirmed `glimmer/muse` in the earlier 64K config, without sending inference requests.
@@ -83,15 +84,17 @@ The installed, pinned binary's `--help` rejects root `--model`; `run --help` exp
 
 ## GPU Vision and 512K Candidate (2026-12-22)
 
-- Updated glimmer-turbo to `37769c21b5dd7a5bb2115a127153a37ac525bb2d`; llama.cpp base and official model files are unchanged. Both new patches apply cleanly. The updated source builds in CPU-only mode, native selected CLI options are present, `test-tree` passes and `test-tree-sampling 5000 8 1` returns OK. These checks do not validate CUDA kernels.
-- The 512K candidate retains Q8 KV and DFlash2, explicitly enables GPU mmproj and mask-free attention, and reduces batch/microbatch/image prefill sizes to 512/256/512 to reduce temporary buffers. The server process memory target is not yet achieved by evidence. No automatic CPU-vision fallback or context reduction is used to claim compliance.
+- Updated glimmer-turbo to `37769c21b5dd7a5bb2115a127153a37ac525bb2d`; llama.cpp base and official model files are unchanged. All three required patches now apply cleanly. The updated source builds in CPU-only mode, native selected CLI options are present, `test-tree` passes and `test-tree-sampling 5000 8 1` returns OK. These checks do not validate CUDA kernels.
+- The 512K candidate retains Q8 target KV and DFlash2, explicitly quantizes the draft KV from its FP16 default to Q8, enables GPU mmproj and mask-free attention, and reduces batch/microbatch/image prefill sizes to 512/256/512 to reduce temporary buffers. The server process memory target is not yet achieved by evidence. No automatic CPU-vision fallback or context reduction is used to claim compliance.
 - A standard-library host runner builds/tests both variants for the detected sm_86/sm_89 device and records sampled model-process and total GPU peaks, image answers, 512K properties and budget failures. Offline checks cover its 20GiB boundary and cleanup; default prefill is approximately 20K tokens, distinct from full-window quality testing. Actual GPU reports are still pending because the agent has neither Docker socket permission nor sudo elevation (`no_new_privs`), and no host CUDA compiler is installed.
 
 ## First RTX 4090 Host Attempt (2026-12-22)
 
 Both variants failed during server startup before `/props`, text prefill or image inference completed. Observed sampled process peaks were 19,646 / 19,670 MiB (19.19 / 19.21 GiB); whole-GPU peaks were 23,664 / 23,579 MiB. These are incomplete startup observations, not operational VRAM or successful budget results. They exceed decimal 20GB even though they are below 20GiB. The user reported another GPU workload was running during the attempt; that alone does not establish the failure cause.
 
-The initial runner removed containers without preserving their detailed startup logs. The runner now archives previous reports and captures container state/logs before cleanup, records baseline GPU memory and failure stage, and tests this failure path. A no-rebuild retry after the other workload ended is pending. No successful GPU vision/512K/budget result is claimed and the PR remains draft.
+The preserved retry logs confirm `cudaMalloc` failed while allocating a further 1,587.17 MiB for the GPU projector. A build omission was then found: the newer upstream installer requires a third `glimmer-mask-free-attn.patch`, which the initial Dockerfile did not apply, so setting the mask-free environment flag alone had no effect. The corrected Dockerfiles now fetch/hash/apply all three patches and label the mask-free patch SHA; the GPU runner rejects images without that stamp. Target KV stays Q8 and draft KV is explicitly Q8. The resulting complete three-patch source passes CPU build/tree/sampling checks; corrected GPU builds and measurements are pending.
+
+The initial runner removed containers without preserving their detailed startup logs. The runner now archives previous reports and captures container state/logs before cleanup, records baseline GPU memory and failure stage, and tests this failure path. The corrected mask-free image requires rebuilding; a subsequent no-rebuild retry is allowed only after the stamp matches. No successful GPU vision/512K/budget result is claimed and the PR remains draft.
 
 ## Revalidation Triggers
 

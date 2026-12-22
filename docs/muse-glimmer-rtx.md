@@ -13,7 +13,7 @@ timestamp: 2026-12-22
 | RTX 3090 | `muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx3090` | `http://127.0.0.1:18100/v1` | `86-real` |
 | RTX 4090 | `muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx4090` | `http://127.0.0.1:18110/v1` | `89-real` |
 
-두 recipe는 Muse Glimmer **1.5 30B**의 공식 INT4-Q4_K 본체와 INT4 DFlash2를 사용한다. GPU 한 대에서 model + draft를 모두 offload한다. 기본 profile은 text/image/tool use, 512K context, Q8_0 KV, 한 slot, batch 512 / microbatch 256, draft 최대 15 tokens, adaptive draft tree 최대 32 rows다. upstream의 3090 전용 compact INT4·fused kernels·draft-tree 경로를 사용하며 4090은 native Ada 코드로 빌드한다.
+두 recipe는 Muse Glimmer **1.5 30B**의 공식 INT4-Q4_K 본체와 INT4 DFlash2를 사용한다. GPU 한 대에서 model + draft를 모두 offload한다. 기본 profile은 text/image/tool use, 512K context, target/draft Q8_0 KV, 한 slot, batch 512 / microbatch 256, draft 최대 15 tokens, adaptive draft tree 최대 32 rows다. upstream의 3090 전용 compact INT4·fused kernels·draft-tree 경로를 사용하며 4090은 native Ada 코드로 빌드한다.
 
 **여기서 최적화는 해당 fast path와 GPU별 native build를 뜻한다. 4090의 실측 최적값이나 두 GPU의 최고 속도를 확정한 것은 아니다.** upstream은 3090에서 측정했으며, 이 저장소의 두 CUDA 이미지 빌드·실기 추론·품질/속도 benchmark는 추가 검증이 필요하다. 기존 ARM64 DGX Spark recipe와는 별도의 amd64 recipe다.
 
@@ -121,7 +121,7 @@ Docker healthcheck의 `/health`와 `lab status`가 사용하는 `/v1/models`는 
 
 `GLIMMER_ATTN_W8=1`은 다른 attention schedule이며 upstream의 3090 간에도 결과가 달랐다. `GGML_CUDA_U4_BITS=16`은 compact INT4 activation 경로의 정밀도 비교용이다. 이 값은 recipe 파일을 편집하고 동일한 benchmark로 비교한다. 실측 없이 4090에 더 빠르다고 가정하지 않는다. 한 slot에서 draft tree를 사용하며 slot을 늘리면 upstream은 plain draft 경로로 fallback한다.
 
-Template 기본 reasoning은 `high`다. 공식 1.5 template가 지원하는 low/medium/high/xhigh를 사용한다. 일반 sampling은 temperature 1, top-p 0.95, top-k 64이며 benchmark profile가 지정한 값은 이를 override한다. 원본·abliterated 모두 pinned vision projector를 사용한다. 기본 `--mmproj-offload`는 비전 인코더도 GPU에서 실행한다. 512K와 Q8 KV, DFlash2를 유지하면서 batch/microbatch를 512/256으로 낮추고 `GLIMMER_MASK_FREE=1`로 큰 attention mask 할당을 줄인다. **GPU 비전 + 512K가 서버 VRAM 20GB 이내에 드는지는 아직 실측 전이며 보장하지 않는다.**
+Template 기본 reasoning은 `high`다. 공식 1.5 template가 지원하는 low/medium/high/xhigh를 사용한다. 일반 sampling은 temperature 1, top-p 0.95, top-k 64이며 benchmark profile가 지정한 값은 이를 override한다. 원본·abliterated 모두 pinned vision projector를 사용한다. 기본 `--mmproj-offload`는 비전 인코더도 GPU에서 실행한다. 512K와 주모델 Q8 KV, DFlash2를 유지하면서 draft KV를 FP16 기본값에서 Q8로 명시하고 batch/microbatch를 512/256으로 낮추고 `GLIMMER_MASK_FREE=1`로 큰 attention mask 할당을 줄인다. **GPU 비전 + 512K가 서버 VRAM 20GB 이내에 드는지는 아직 실측 전이며 보장하지 않는다.**
 
 ## OpenCode / Tailscale
 
@@ -170,7 +170,7 @@ CLI에서도 설치된 OpenCode 2.5.1의 `run --file`로 확인할 수 있다. `
   --file /absolute/path/to/image.png "첨부 이미지에 무엇이 보이는지 설명해 줘."
 ```
 
-비전은 기본 GPU 실행이며 CPU fallback을 기본값으로 사용하지 않는다. 512K context·Q8 KV·단일 slot·DFlash2·abliteration LoRA·300초 절전 설정을 함께 사용한다. 절전 시 projector도 해제되며 다음 추론에 함께 로드된다. 이미지 인코더 weights·버퍼와 이미지 토큰 처리까지 포함한 VRAM peak는 아래 테스트로 확인한다.
+비전은 기본 GPU 실행이며 CPU fallback을 기본값으로 사용하지 않는다. 512K context·주모델/초안 Q8 KV·단일 slot·DFlash2·abliteration LoRA·300초 절전 설정을 함께 사용한다. 초안 KV 정밀도 변경에 따른 acceptance·속도는 GPU 결과에서 확인한다. 절전 시 projector도 해제되며 다음 추론에 함께 로드된다. 이미지 인코더 weights·버퍼와 이미지 토큰 처리까지 포함한 VRAM peak는 아래 테스트로 확인한다.
 
 API URL·model ID·인증 키·Tailscale handler는 유지한다. 원격 OpenCode용 template는 기존 hostname으로 `prepare.py --clients-only --tailscale-dns your-pc.your-tailnet.ts.net`을 다시 실행해 이미지 capability를 반영한다.
 
@@ -182,7 +182,7 @@ API URL·model ID·인증 키·Tailscale handler는 유지한다. 원격 OpenCod
 python3 scripts/verify-muse-vision.py --sudo --gpu 0
 ```
 
-스크립트는 `/props`에서 524288 context와 vision capability를 확인하고, 기본 약 20K tokens의 synthetic prefill 및 1024×1024 사분면 이미지로 실제 답변을 요청한다. 서버의 host PID별 VRAM과 GPU 전체 사용량을 약 0.2초 간격으로 표본 측정한다. 결과는 `results/muse-vision-gpu.json`에 저장하며 이 파일은 benchmark catalog에 자동 등록하지 않는다.
+빌드 단계에서는 기존 JSON이 그대로 남아 있을 수 있다. 두 이미지 빌드가 끝나면 새 보고서가 만들어진다. 스크립트는 mask-free 패치 SHA 표식이 없는 이미지를 거절하고, `/props`에서 524288 context와 vision capability를 확인한 뒤 기본 약 20K tokens의 synthetic prefill 및 1024×1024 사분면 이미지로 실제 답변을 요청한다. 서버의 host PID별 VRAM과 GPU 전체 사용량을 약 0.2초 간격으로 표본 측정한다. 결과는 `results/muse-vision-gpu.json`에 저장하며 이 파일은 benchmark catalog에 자동 등록하지 않는다.
 
 기본 판정은 **서버 프로세스 20GiB(20480MiB)**이고 `--budget-gib`로 바꿀 수 있다. 혼동을 피하도록 십진 20GB(20,000,000,000 bytes) 이하 여부와 desktop/다른 workload를 포함한 전체 GPU peak도 별도 기록한다. Context/vision/색상 답변/메모리 판정이 실패하면 스크립트는 non-zero로 끝난다. 컨테이너를 정리하기 전에 상태·오류 로그를 별도 파일에 보존하고 JSON의 `diagnostic_log`에 경로를 기록한다. 시작 전 GPU 점유와 실패 단계도 저장하며 이전 보고서·로그는 덮어쓰지 않는다. 같은 이미지를 재시험할 때는 `--skip-build`를 추가한다. 테스트 후 사용할 모델은 `./lab up "$NAME"`으로 다시 시작한다.
 
