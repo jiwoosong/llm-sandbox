@@ -58,7 +58,7 @@ exec "$@"
     assert (cache/'api-key').read_bytes()==key
     client=json.loads((cache/'clients'/name/'opencode.json').read_text())
     model=client['providers']['glimmer']['models']['muse']
-    assert model['modelID']==name and model['limit']['context']==65536
+    assert model['modelID']==name and model['limit']['context']==524288
     assert {v['id'] for v in model['variants']}=={'low','medium','high','xhigh'}
     assert model['body']['top_k']==64
     assert model['capabilities']['input']==['text','image'] and model['capabilities']['output']==['text']
@@ -91,8 +91,10 @@ exec "$@"
     assert 'SPEC_TREE_N=32' in run and 'GLIMMER_ATTN_W8=0' in run and 'GGML_CUDA_U4_BITS=12' in run
     assert run[run.index('--cache-type-k')+1]=='q8_0' and run[run.index('--parallel')+1]=='1'
     assert run[run.index('--spec-type')+1]=='draft-dflash'
+    assert run[run.index('--ctx-size')+1]=='524288' and run[run.index('--batch-size')+1]=='512'
+    assert run[run.index('--ubatch-size')+1]=='256' and 'GLIMMER_MASK_FREE=1' in run
     assert run[run.index('--mmproj')+1]=='/models/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf'
-    assert '--no-mmproj-offload' in run and '--mmproj-offload' not in run
+    assert '--mmproj-offload' in run and '--no-mmproj-offload' not in run
     assert run.count('--sleep-idle-seconds')==1 and run[run.index('--sleep-idle-seconds')+1]=='300'
     if name in ABLITERATED:
         assert run[run.index('--lora')+1]=='/models/abliteration-lora.gguf'
@@ -195,3 +197,54 @@ pathlib.Path(args[args.index('--output')+1]).write_text(payloads[args[-1].rsplit
     (cache/'models'/projector['filename']).write_bytes(b'fixture-X')
     bad=subprocess.run(command,env=env,capture_output=True,text=True)
     assert bad.returncode!=0 and 'SHA-256 mismatch' in bad.stderr
+
+
+@pytest.mark.parametrize('peak,passes', [(20480, True), (20481, False)])
+def test_gpu_vision_runner_records_budget_and_cleans_up(tmp_path, monkeypatch, peak, passes):
+    functions=runpy.run_path(str(ROOT/'scripts/verify-muse-vision.py'))
+    scope=functions['main'].__globals__
+    cache=tmp_path/'cache';(cache/'models').mkdir(parents=True)
+    (cache/'api-key').write_text('test-only-key')
+    monkeypatch.setenv('GLIMMER_DATA_DIR',str(cache))
+    for name in (NAMES[1],ABLITERATED[1]):
+        directory=tmp_path/'recipes'/name;directory.mkdir(parents=True)
+        lock=json.loads((ROOT/'recipes'/name/'model.json').read_text())
+        for item in lock['files']:
+            item['size']=1;(cache/'models'/item['filename']).write_text('x')
+        (directory/'model.json').write_text(json.dumps(lock))
+        shutil.copy2(ROOT/'recipes'/name/'client.json',directory/'client.json')
+    calls=[]
+    def command(argv,env,capture=False):
+        calls.append(argv)
+        if 'compute_cap' in ' '.join(argv):return '8.9\n'
+        if 'top' in argv:return 'PID\n123\n'
+        if 'inspect' in argv:return 'true\n'
+        return ''
+    def request(url,key,body=None,timeout=300):
+        assert key=='test-only-key'
+        if url.endswith('/props'):
+            return {'default_generation_settings':{'n_ctx':524288},'modalities':{'vision':True}}
+        if url.endswith('/models'):return {'data':[]}
+        if isinstance(body['messages'][0]['content'],list):
+            image=body['messages'][0]['content'][1]['image_url']['url']
+            assert image.startswith('data:image/png;base64,')
+            return {'choices':[{'message':{'content':'red, green, blue, yellow'}}]}
+        return {'usage':{'prompt_tokens':20000}}
+    monkeypatch.setitem(scope,'ROOT',tmp_path)
+    monkeypatch.setitem(scope,'run',command)
+    monkeypatch.setitem(scope,'api',request)
+    monkeypatch.setitem(scope,'sample_memory',lambda gpu,pids,env:(23000,peak if 123 in pids else 0))
+    import sys
+    report=tmp_path/'report.json'
+    monkeypatch.setattr(sys,'argv',['verify-muse-vision.py','--skip-build','--output',str(report)])
+    if passes: functions['main']()
+    else:
+        with pytest.raises(SystemExit,match='did not meet'):
+            functions['main']()
+    result=json.loads(report.read_text())
+    assert len(result['runs'])==2
+    for row in result['runs']:
+        assert row['context']==524288 and row['vision'] and row['colors_present']
+        assert row['model_peak_mib']==peak and row['gpu_total_peak_mib']==23000
+        assert bool(row['budget_pass']) is passes
+    assert calls[-2:]==[[str(tmp_path/'lab'),'down',name] for name in (NAMES[1],ABLITERATED[1])]

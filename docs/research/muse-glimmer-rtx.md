@@ -18,9 +18,9 @@ Glimmer-turbo upstream은 RTX 3090에서 tuned compact INT4·fused operations·Q
 
 | Input | Revision / digest |
 |---|---|
-| glimmer-turbo | `ae78e6a8d62210a5c3fa80c8fb906c81b1fa807c` |
+| glimmer-turbo | `37769c21b5dd7a5bb2115a127153a37ac525bb2d` |
 | llama.cpp base | `e922afc6eaafefa3aafe1ef5a806643171b46841` |
-| main patch SHA-256 | `44af270f37bbb3d6e1e7bfc986370cf1bb7bc95ebd4edfb2981f3db1927052db` |
+| main patch SHA-256 | `b91b6654a6ca18e773630da09d2fc0f545e017cfa18bd279f58242223ba1cc56` |
 | W8 patch SHA-256 | `94a7385f20fa910a542d202cd8a66faa1a749a60e6b6011c59d8a91bc173bbaf` |
 | CUDA devel | `13.0.2-devel-ubuntu24.04@sha256:5dc1bca23d05bd37b011be68ec470c03b403a5da07ec3a86e41af9470e9d0cc6` |
 | CUDA runtime | `13.0.2-runtime-ubuntu24.04@sha256:6a0e31b59e70890446f2c17356d6efc0d54260090a8c63d6ca7c2ad049db95d2` |
@@ -35,7 +35,7 @@ Two upstream patches must apply, in order, to the exact base commit. Docker buil
 
 - 3090 uses `CMAKE_CUDA_ARCHITECTURES=86-real`; 4090 uses `89-real`. It does not depend on the build machine's GPU or target an ARM64 DGX image.
 - `GGML_NATIVE=OFF` keeps the CPU portion portable between the build host and e.g. a 5995WX. CMake Release build and patched CUDA kernels provide the selected optimization; global host-specific compiler flags are not inferred.
-- Runtime defaults retain upstream's q8_0 K/V, one slot, batch 1536, max draft 15 and tree up to 32. Context starts at 64K for headroom and model switching rather than assuming 262K/512K fits every active desktop.
+- Runtime defaults use 512K context, q8_0 K/V, one slot, batch/microbatch 512/256, image prefill batch 512, max draft 15 and tree up to 32. `GLIMMER_MASK_FREE=1` enables the upstream position-based attention path to reduce long-context mask memory. GPU vision and 512K fitting under the target VRAM budget remains an unverified objective.
 - `GLIMMER_ATTN_W8=0` is upstream default. It is not universally faster when enabled, even across 3090 hosts. Ada is a candidate for separate measurements.
 - `GGML_CUDA_U4_BITS=12` is upstream compact activation default. Stock and patched arithmetic/RNG order can differ. The patch's distribution-preserving tree design is not a guarantee of bit-identical text or unchanged downstream quality for every prompt.
 - The official template (checked at `meta-models/Muse-Glimmer-1.5-30B@4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa`) accepts low/medium/high/xhigh and defaults to xhigh. Server and OpenCode explicitly start at high; unsupported off/max variants are not advertised.
@@ -48,7 +48,7 @@ Two upstream patches must apply, in order, to the exact base commit. Docker buil
 - Both patches applied cleanly to the pinned base, including `--check` before application.
 - Patched source built successfully in CPU-only mode with GCC; `llama-server --help` accepted every selected option name.
 - Upstream `test-tree` passed on its toy Muse model; `test-tree-sampling 5000 8 1` returned OK. These validate the exercised CPU tree path only, not CUDA kernel numerical parity or real model quality.
-- Actual OpenCode 2.5.1 standalone config loading confirmed `glimmer/muse` and 64K context, without sending inference requests.
+- Actual OpenCode 2.5.1 standalone config loading confirmed `glimmer/muse` in the earlier 64K config, without sending inference requests.
 - Lightweight recipe tests cover source-without-side-effects, immutable file verification/reuse, credentials, OpenCode config, single GPU selection, owned-container restart/down, wrong-GPU rejection, sudo dispatch and logs.
 
 Docker socket access is denied in this execution environment, and sudo is blocked by `no_new_privs`. CUDA image compilation, GPU inference, VRAM footprint, cold/warm startup, shutdown timing, quality benchmarks and 3090-vs-4090 speed comparisons remain unverified. These are the next runtime checks, not completed results. Upstream throughput numbers are not inserted into this repository's result catalog.
@@ -76,10 +76,16 @@ The installed, pinned binary's `--help` rejects root `--model`; `run --help` exp
 ## Vision Enablement (2026-12-22)
 
 - All four recipes pin `mmproj-Muse-Glimmer-1.5-30B-INT4.gguf` at the same official revision as the target/draft. Downloaded the actual 1,664,293,760-byte file into the existing shared model cache and verified its SHA-256. Startup rejects a missing projector; old `--model-dir` imports containing only target/draft fetch the new sidecar while retaining base-file reuse and checksum validation.
-- Pinned `llama-server --help` supports `--mmproj` and `--no-mmproj-offload`. The pinned glimmer-turbo README reports only a quick image/video test and uses CPU projector offload disabled. We follow that mode to retain the existing 64K context on 24GB Ampere/Ada; target/draft generation remains on GPU. Source inspection shows image embeddings passing through speculative processing and `destroy()` frees the projector during idle sleep. This is compatibility evidence, not a completed CUDA/quality benchmark.
+- Pinned `llama-server --help` supports `--mmproj` and `--mmproj-offload`. The recipe offloads the vision encoder to GPU as requested. Upstream reports only a quick CPU-encoder image/video test, so that report does not validate this GPU vision profile. Source inspection shows image embeddings passing through speculative processing and `destroy()` frees the projector during idle sleep. This is compatibility evidence, not a completed CUDA/quality benchmark.
 - Prepared local and remote OpenCode model capabilities now accept `text,image` and output text. The pinned v2.5.1 attachment guide lists PNG/JPEG/GIF/WebP; no PDF/audio/video capability is advertised. Existing provider/model IDs, keys, ports and workspace behavior are unchanged.
 - Actual OpenCode 2.5.1 `run --standalone --model glimmer/muse --file attachment.png` completed against a temporary local mock OpenAI provider. Captured `/v1/chat/completions` contained a base64 PNG `image_url` part and the correct abliterated model ID. This verifies attachment transport, not Muse visual understanding.
-- Offline tests cover image capability in both generated client configs, required projector guards and CLI arguments across all four recipes, old two-file cache reuse, pinned projector/adapter fetch URLs, checksum failure and repeat prepare without downloads. Docker remains inaccessible, so real image answers, CPU/GPU vision latency, VRAM peaks and post-image DFlash2/idle-sleep behavior require validation after the host recreates its container. Runtime images do not need rebuilding for this argument/configuration change.
+- Offline tests cover image capability in both generated client configs, required projector guards and CLI arguments across all four recipes, old two-file cache reuse, pinned projector/adapter fetch URLs, checksum failure and repeat prepare without downloads. Docker remains inaccessible, so real image answers, CPU/GPU vision latency, VRAM peaks and post-image DFlash2/idle-sleep behavior require validation after the host recreates its container. The new memory-saving engine pin requires rebuilding runtime images.
+
+## GPU Vision and 512K Candidate (2026-12-22)
+
+- Updated glimmer-turbo to `37769c21b5dd7a5bb2115a127153a37ac525bb2d`; llama.cpp base and official model files are unchanged. Both new patches apply cleanly. The updated source builds in CPU-only mode, native selected CLI options are present, `test-tree` passes and `test-tree-sampling 5000 8 1` returns OK. These checks do not validate CUDA kernels.
+- The 512K candidate retains Q8 KV and DFlash2, explicitly enables GPU mmproj and mask-free attention, and reduces batch/microbatch/image prefill sizes to 512/256/512 to reduce temporary buffers. The server process memory target is not yet achieved by evidence. No automatic CPU-vision fallback or context reduction is used to claim compliance.
+- A standard-library host runner builds/tests both variants for the detected sm_86/sm_89 device and records sampled model-process and total GPU peaks, image answers, 512K properties and budget failures. Offline checks cover its 20GiB boundary and cleanup; default prefill is approximately 20K tokens, distinct from full-window quality testing. Actual GPU reports are still pending because the agent has neither Docker socket permission nor sudo elevation (`no_new_privs`), and no host CUDA compiler is installed.
 
 ## Revalidation Triggers
 
@@ -89,7 +95,7 @@ Change engine/base/patch pins, CUDA/driver, quant file/revision, GPU architectur
 
 - [Meta deployment guide](https://dev.meta.ai/docs/muse-glimmer/deploy)
 - [Pinned official GGUFs](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/916bf4e6737f6e99751310a7d4c569f21da516aa)
-- [Pinned glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo/tree/ae78e6a8d62210a5c3fa80c8fb906c81b1fa807c)
+- [Pinned glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo/tree/37769c21b5dd7a5bb2115a127153a37ac525bb2d)
 - [Pinned llama.cpp](https://github.com/ggml-org/llama.cpp/tree/e922afc6eaafefa3aafe1ef5a806643171b46841)
 - [llama-server CLI/API](https://github.com/ggml-org/llama.cpp/blob/e922afc6eaafefa3aafe1ef5a806643171b46841/tools/server/README.md)
 - [CUDA driver compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)

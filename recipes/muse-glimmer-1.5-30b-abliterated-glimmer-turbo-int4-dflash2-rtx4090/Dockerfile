@@ -6,13 +6,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 WORKDIR /src
 RUN git init -q && git fetch --depth 1 https://github.com/ggml-org/llama.cpp.git e922afc6eaafefa3aafe1ef5a806643171b46841 \
     && git -c advice.detachedHead=false checkout --detach FETCH_HEAD
-RUN curl --fail --location --retry 5 https://raw.githubusercontent.com/NevermindNilas/glimmer-turbo/ae78e6a8d62210a5c3fa80c8fb906c81b1fa807c/patches/glimmer-turbo.patch -o /tmp/glimmer-turbo.patch \
-    && echo '44af270f37bbb3d6e1e7bfc986370cf1bb7bc95ebd4edfb2981f3db1927052db  /tmp/glimmer-turbo.patch' | sha256sum -c - \
-    && curl --fail --location --retry 5 https://raw.githubusercontent.com/NevermindNilas/glimmer-turbo/ae78e6a8d62210a5c3fa80c8fb906c81b1fa807c/patches/glimmer-w8-attn.patch -o /tmp/glimmer-w8-attn.patch \
+RUN curl --fail --location --retry 5 https://raw.githubusercontent.com/NevermindNilas/glimmer-turbo/37769c21b5dd7a5bb2115a127153a37ac525bb2d/patches/glimmer-turbo.patch -o /tmp/glimmer-turbo.patch \
+    && echo 'b91b6654a6ca18e773630da09d2fc0f545e017cfa18bd279f58242223ba1cc56  /tmp/glimmer-turbo.patch' | sha256sum -c - \
+    && curl --fail --location --retry 5 https://raw.githubusercontent.com/NevermindNilas/glimmer-turbo/37769c21b5dd7a5bb2115a127153a37ac525bb2d/patches/glimmer-w8-attn.patch -o /tmp/glimmer-w8-attn.patch \
     && echo '94a7385f20fa910a542d202cd8a66faa1a749a60e6b6011c59d8a91bc173bbaf  /tmp/glimmer-w8-attn.patch' | sha256sum -c - \
     && git apply --check /tmp/glimmer-turbo.patch && git apply /tmp/glimmer-turbo.patch \
     && git apply --check /tmp/glimmer-w8-attn.patch && git apply /tmp/glimmer-w8-attn.patch \
-    && curl --fail --location --retry 5 https://raw.githubusercontent.com/NevermindNilas/glimmer-turbo/ae78e6a8d62210a5c3fa80c8fb906c81b1fa807c/LICENSE -o /tmp/LICENSE.glimmer-turbo
+    && curl --fail --location --retry 5 https://raw.githubusercontent.com/NevermindNilas/glimmer-turbo/37769c21b5dd7a5bb2115a127153a37ac525bb2d/LICENSE -o /tmp/LICENSE.glimmer-turbo
 # Compile native SASS for this recipe's single GPU; no GPU is needed during image build.
 RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON \
       -DCMAKE_CUDA_ARCHITECTURES=89-real -DGGML_NATIVE=OFF -DBUILD_SHARED_LIBS=OFF \
@@ -26,7 +26,7 @@ COPY --from=builder /src/build/bin/llama-server /usr/local/bin/llama-server
 COPY --from=builder /src/LICENSE /usr/share/licenses/llama.cpp/LICENSE
 COPY --from=builder /tmp/LICENSE.glimmer-turbo /usr/share/licenses/glimmer-turbo/LICENSE
 LABEL io.llm-sandbox.llama.commit="e922afc6eaafefa3aafe1ef5a806643171b46841" \
-      io.llm-sandbox.glimmer.commit="ae78e6a8d62210a5c3fa80c8fb906c81b1fa807c" \
+      io.llm-sandbox.glimmer.commit="37769c21b5dd7a5bb2115a127153a37ac525bb2d" \
       io.llm-sandbox.cuda.arch="89"
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/llama-server"]

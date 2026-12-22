@@ -8,7 +8,7 @@ BENCH_BACKEND="llamacpp"
 BENCH_TOKENIZER="meta-models/Muse-Glimmer-1.5-30B"
 BASE_URL="http://127.0.0.1:18111/v1"
 CONTAINER_BASE_URL="http://$NAME:8080/v1"
-SOURCE="NevermindNilas/glimmer-turbo@ae78e6a8d62210a5c3fa80c8fb906c81b1fa807c; mrfakename/Muse-Glimmer-1.5-30B-abliterated@ab706eaaf09371da243405ac1c270a35347b28ca"
+SOURCE="NevermindNilas/glimmer-turbo@37769c21b5dd7a5bb2115a127153a37ac525bb2d; mrfakename/Muse-Glimmer-1.5-30B-abliterated@ab706eaaf09371da243405ac1c270a35347b28ca"
 IMAGE="lab/$NAME"
 NETWORK="llm-sandbox"
 TARGET_FILE="Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
@@ -77,7 +77,7 @@ up() {
         --mount "type=bind,src=$data_dir/models,dst=/models,readonly" \
         --mount "type=bind,src=$data_dir/api-key,dst=/run/secrets/glimmer-api-key,readonly" \
         --env SPEC_TREE_N=32 --env SPEC_TREE_GROW=0.01,0.5,0.8 \
-        --env GLIMMER_ATTN_W8=0 --env GGML_CUDA_U4_BITS=12 \
+        --env GLIMMER_ATTN_W8=0 --env GGML_CUDA_U4_BITS=12 --env GLIMMER_MASK_FREE=1 \
         --health-cmd 'curl --fail --silent http://127.0.0.1:8080/health >/dev/null' \
         --health-interval 5s --health-timeout 3s --health-start-period 120s --health-retries 12 \
         "$IMAGE" --model "/models/$TARGET_FILE" --model-draft "/models/$DRAFT_FILE" \
@@ -118,7 +118,7 @@ Prepare official target/draft/vision projector + pinned abliteration LoRA and op
 Build, then launch separately:
   ./lab build "$NAME"
   ./lab up "$NAME" --follow
-Vision is enabled; the image encoder runs on CPU to leave room in 24GB VRAM.
+GPU vision and 512K context are enabled; validate peak VRAM with scripts/verify-muse-vision.py.
 After 300 idle seconds the model sleeps; the next inference reloads it automatically.
 Ctrl+C ends logs only. When model loading completes:
   ./lab status "$NAME"
