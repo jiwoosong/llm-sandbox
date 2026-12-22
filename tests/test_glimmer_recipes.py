@@ -58,18 +58,25 @@ exec "$@"
     assert (cache/'api-key').read_bytes()==key
     client=json.loads((cache/'clients'/name/'opencode.json').read_text())
     model=client['providers']['glimmer']['models']['muse']
-    assert model['modelID']==name and model['limit']['context']==65536
+    assert model['modelID']==name and model['limit']['context']==524288
     assert {v['id'] for v in model['variants']}=={'low','medium','high','xhigh'}
     assert model['body']['top_k']==64
+    assert model['capabilities']['input']==['text','image'] and model['capabilities']['output']==['text']
     assert ('Abliterated' in model['name']) == (name in ABLITERATED)
     remote=json.loads((cache/'clients'/name/'opencode-remote.json').read_text())
     assert remote['providers']['glimmer']['settings']['apiKey']=='{env:LOCAL_GLIMMER_API_KEY}'
+    assert remote['providers']['glimmer']['models']['muse']['capabilities']['input']==['text','image']
     built=lab('build'); assert built.returncode==0,built.stderr
     assert any(c[0]=='build' and 'linux/amd64' in c for c in commands())
     assert not any(c[0]=='run' for c in commands())
     (cache/'models').mkdir()
     lock=json.loads((recipe/'model.json').read_text())
     for f in lock['files']: (cache/'models'/f['filename']).write_text('model-stub')
+    projector=cache/'models/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf'
+    projector.unlink();log.unlink()
+    missing=lab('up');assert missing.returncode!=0 and 'Prepare first' in missing.stderr
+    assert not any(c[0]=='run' for c in commands())
+    projector.write_text('model-stub')
     if name in ABLITERATED:
         adapter=cache/'models/abliteration-lora.gguf'
         adapter.unlink();log.unlink()
@@ -82,8 +89,14 @@ exec "$@"
     assert run[run.index('--user')+1]==f'{os.getuid()}:{os.getgid()}'
     assert '--pull' in run and run[run.index('--pull')+1]=='never'
     assert 'SPEC_TREE_N=32' in run and 'GLIMMER_ATTN_W8=0' in run and 'GGML_CUDA_U4_BITS=12' in run
-    assert run[run.index('--cache-type-k')+1]=='q8_0' and run[run.index('--parallel')+1]=='1'
+    assert run[run.index('--cache-type-k')+1]=='q4_0' and run[run.index('--parallel')+1]=='1'
     assert run[run.index('--spec-type')+1]=='draft-dflash'
+    assert run[run.index('--cache-type-k-draft')+1]=='q8_0' and run[run.index('--cache-type-v-draft')+1]=='q8_0'
+    assert 'SPEC_TREE_GROW=0.01,0.5,0.8,0.1' in run
+    assert run[run.index('--ctx-size')+1]=='524288' and run[run.index('--batch-size')+1]=='256'
+    assert run[run.index('--ubatch-size')+1]=='128' and 'GLIMMER_MASK_FREE=1' in run
+    assert run[run.index('--mmproj')+1]=='/models/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf'
+    assert '--mmproj-offload' in run and '--no-mmproj-offload' not in run
     assert run.count('--sleep-idle-seconds')==1 and run[run.index('--sleep-idle-seconds')+1]=='300'
     if name in ABLITERATED:
         assert run[run.index('--lora')+1]=='/models/abliteration-lora.gguf'
@@ -139,45 +152,145 @@ def test_glimmer_model_reuse_and_completed_partial_verification(tmp_path):
         functions['verify'](bad,expected)
 
 
-@pytest.mark.parametrize('name', ABLITERATED)
-def test_abliterated_reuses_official_models_and_fetches_pinned_adapter(tmp_path, name):
+@pytest.mark.parametrize('name', NAMES + ABLITERATED)
+def test_glimmer_reuses_old_target_draft_and_fetches_missing_sidecars(tmp_path, name):
     local=tmp_path/'recipe';local.mkdir()
     for filename in ('prepare.py','model.json','client.json','serve.args'):
         shutil.copy2(ROOT/'recipes'/name/filename, local/filename)
     original=tmp_path/'official';original.mkdir()
     lock=json.loads((local/'model.json').read_text())
-    adapter=lock['files'][-1]
-    assert adapter['repo']=='mrfakename/Muse-Glimmer-1.5-30B-abliterated'
-    assert len(adapter['revision'])==40
+    payloads={}
     for i,file in enumerate(lock['files']):
         data=('fixture-'+str(i)).encode()
         file.update(size=len(data),sha256=hashlib.sha256(data).hexdigest())
-        if file is not adapter:
+        payloads[file['filename']]=data.decode()
+        if i<2:
             (original/file['filename']).write_bytes(data)
     (local/'model.json').write_text(json.dumps(lock))
-    tools=tmp_path/'bin';tools.mkdir();calls=tmp_path/'curl.json'
+    tools=tmp_path/'bin';tools.mkdir();calls=tmp_path/'curl.jsonl'
     curl=tools/'curl'
     curl.write_text("""#!/usr/bin/env python3
 import json,os,pathlib,sys
 args=sys.argv[1:]
-pathlib.Path(os.environ['CURL_CALLS']).write_text(json.dumps(args))
-pathlib.Path(args[args.index('--output')+1]).write_bytes(b'fixture-2')
+with open(os.environ['CURL_CALLS'],'a') as f: f.write(json.dumps(args)+'\\n')
+payloads=json.loads(os.environ['MODEL_PAYLOADS'])
+pathlib.Path(args[args.index('--output')+1]).write_text(payloads[args[-1].rsplit('/',1)[-1]])
 """)
     curl.chmod(0o755)
     cache=tmp_path/'shared cache'
     env=dict(os.environ,PATH=str(tools)+os.pathsep+os.environ['PATH'],
-             GLIMMER_DATA_DIR=str(cache),CURL_CALLS=str(calls))
+             GLIMMER_DATA_DIR=str(cache),CURL_CALLS=str(calls),MODEL_PAYLOADS=json.dumps(payloads))
     env.pop('TOOL_EVAL_API_KEY',None)
     command=['python3',str(local/'prepare.py'),'--model-dir',str(original)]
     subprocess.run(command,env=env,capture_output=True,check=True)
-    for file in lock['files'][:-1]:
+    for file in lock['files'][:2]:
         assert (cache/'models'/file['filename']).stat().st_ino==(original/file['filename']).stat().st_ino
-    assert (cache/'models'/adapter['filename']).read_bytes()==b'fixture-2'
-    args=json.loads(calls.read_text())
-    assert args[-1]==f"https://huggingface.co/{adapter['repo']}/resolve/{adapter['revision']}/{adapter['filename']}"
+    downloads=[json.loads(line) for line in calls.read_text().splitlines()]
+    assert len(downloads)==len(lock['files'])-2
+    for file,args in zip(lock['files'][2:],downloads):
+        assert (cache/'models'/file['filename']).read_text()==payloads[file['filename']]
+        repo=file.get('repo',lock['repo']);revision=file.get('revision',lock['revision'])
+        assert args[-1]==f"https://huggingface.co/{repo}/resolve/{revision}/{file['filename']}"
     calls.unlink()
     subprocess.run(command,env=env,capture_output=True,check=True)
     assert not calls.exists()  # Verified shared files do not download again.
-    (cache/'models'/adapter['filename']).write_bytes(b'fixture-X')
+    projector=lock['files'][2]
+    assert projector['filename'].startswith('mmproj-')
+    (cache/'models'/projector['filename']).write_bytes(b'fixture-X')
     bad=subprocess.run(command,env=env,capture_output=True,text=True)
     assert bad.returncode!=0 and 'SHA-256 mismatch' in bad.stderr
+
+
+@pytest.mark.parametrize('peak,passes,ready', [(20480, True, True), (20481, False, True), (19000, False, False)])
+def test_gpu_vision_runner_records_budget_and_cleans_up(tmp_path, monkeypatch, peak, passes, ready):
+    functions=runpy.run_path(str(ROOT/'scripts/verify-muse-vision.py'))
+    scope=functions['main'].__globals__
+    cache=tmp_path/'cache';(cache/'models').mkdir(parents=True)
+    (cache/'api-key').write_text('test-only-key')
+    monkeypatch.setenv('GLIMMER_DATA_DIR',str(cache))
+    for name in (NAMES[1],ABLITERATED[1]):
+        directory=tmp_path/'recipes'/name;directory.mkdir(parents=True)
+        lock=json.loads((ROOT/'recipes'/name/'model.json').read_text())
+        for item in lock['files']:
+            item['size']=1;(cache/'models'/item['filename']).write_text('x')
+        (directory/'model.json').write_text(json.dumps(lock))
+        shutil.copy2(ROOT/'recipes'/name/'client.json',directory/'client.json')
+        shutil.copy2(ROOT/'recipes'/name/'serve.args',directory/'serve.args')
+    calls=[]
+    def command(argv,env,capture=False):
+        calls.append(argv)
+        if 'compute_cap' in ' '.join(argv):return '8.9\n'
+        if 'top' in argv:return 'PID\n123\n'
+        if 'image' in argv and 'inspect' in argv:return functions['MASK_FREE_SHA256']+'\n'
+        if 'inspect' in argv:return 'true\n' if ready else 'false\n'
+        return ''
+    def request(url,key,body=None,timeout=300):
+        assert key=='test-only-key'
+        if url.endswith('/props'):
+            return {'default_generation_settings':{'n_ctx':524288},'modalities':{'vision':True}}
+        if url.endswith('/models'):
+            if not ready:raise OSError('server exited during startup')
+            return {'data':[]}
+        if isinstance(body['messages'][0]['content'],list):
+            image=body['messages'][0]['content'][1]['image_url']['url']
+            assert image.startswith('data:image/png;base64,')
+            return {'choices':[{'message':{'content':'red, green, blue, yellow'}}]}
+        return {'usage':{'prompt_tokens':20000}}
+    monkeypatch.setitem(scope,'ROOT',tmp_path)
+    monkeypatch.setitem(scope,'run',command)
+    monkeypatch.setitem(scope,'api',request)
+    monkeypatch.setitem(scope,'sample_memory',lambda gpu,pids,env:(23000,peak if 123 in pids else 0))
+    monkeypatch.setitem(scope,'save_diagnostics',lambda docker,name,env,path:path.write_text('saved before cleanup'))
+    import sys
+    report=tmp_path/'report.json'
+    report.write_text('{"previous":true}')
+    monkeypatch.setattr(sys,'argv',['verify-muse-vision.py','--skip-build','--output',str(report)])
+    if passes: functions['main']()
+    else:
+        with pytest.raises(SystemExit,match='did not meet'):
+            functions['main']()
+    result=json.loads(report.read_text())
+    assert len(result['runs'])==2
+    for row in result['runs']:
+        assert row['settings']['ctx-size']=='524288' and row['settings']['cache-type-k']=='q4_0'
+        assert row['settings']['cache-type-k-draft']=='q8_0'
+        if ready:
+            assert row['context']==524288 and row['vision'] and row['colors_present']
+            assert row['model_peak_mib']==peak and row['gpu_total_peak_mib']==23000
+            assert row['stage']=='complete'
+        else:
+            assert row['stage']=='startup' and 'Server did not become ready' in row['error']
+        assert row['gpu_baseline_mib']==23000
+        assert Path(row['diagnostic_log']).read_text()=='saved before cleanup'
+        assert bool(row['budget_pass']) is passes
+    archive=list(tmp_path.glob('report-*.json'))
+    assert len(archive)==1 and json.loads(archive[0].read_text())=={'previous':True}
+    assert calls[-2:]==[[str(tmp_path/'lab'),'down',name] for name in (NAMES[1],ABLITERATED[1])]
+
+
+def test_gpu_vision_diagnostics_save_state_and_logs_without_container_config(tmp_path, monkeypatch):
+    functions=runpy.run_path(str(ROOT/'scripts/verify-muse-vision.py'))
+    calls=[]
+    from types import SimpleNamespace
+    def command(argv,**kwargs):
+        calls.append(argv)
+        return SimpleNamespace(stdout='CUDA allocation failed' if 'logs' in argv else '{"ExitCode":1}',returncode=0)
+    monkeypatch.setattr(subprocess,'run',command)
+    path=tmp_path/'startup.log'
+    functions['save_diagnostics'](['docker'],'test-model',{},path)
+    assert 'CUDA allocation failed' in path.read_text() and 'ExitCode' in path.read_text()
+    assert calls[0]==['docker','inspect','--format','{{json .State}}','test-model']
+    assert calls[1]==['docker','logs','--timestamps','--tail','300','test-model']
+
+
+@pytest.mark.parametrize('name', NAMES+ABLITERATED)
+def test_glimmer_build_applies_all_three_required_upstream_patches(name):
+    text=(ROOT/'recipes'/name/'Dockerfile').read_text()
+    offsets=[]
+    for filename in ('glimmer-turbo.patch','glimmer-w8-attn.patch','glimmer-mask-free-attn.patch'):
+        assert '/patches/'+filename in text
+        assert 'git apply --check /tmp/'+filename in text
+        offsets.append(text.index('git apply /tmp/'+filename))
+    assert offsets==sorted(offsets)
+    assert '77a196d353d9cec69b3dc214eacd040d7d56b65f83437f13d86e4478efd92ec6' in text
+    assert 'io.llm-sandbox.glimmer.mask-free-sha256' in text

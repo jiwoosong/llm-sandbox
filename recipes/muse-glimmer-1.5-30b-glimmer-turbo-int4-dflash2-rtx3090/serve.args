@@ -1,4 +1,8 @@
-# Upstream glimmer-turbo fast path: one request, q8_0 KV, DFlash2 with draft trees.
+# GPU vision + 512K profile: Q4 target KV, Q8 draft KV and DFlash2.
+--mmproj
+/models/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf
+--mmproj-offload
+# Q4 target KV uses generic CUDA attention instead of Q8-only attention fast paths.
 --n-gpu-layers
 999
 --n-gpu-layers-draft
@@ -8,12 +12,21 @@ on
 --parallel
 1
 --ctx-size
-65536
+524288
 --batch-size
-1536
+256
+--ubatch-size
+128
+--mtmd-batch-max-tokens
+256
 --cache-type-k
-q8_0
+q4_0
 --cache-type-v
+q4_0
+# Draft KV remains Q8; target weights remain the official INT4 pack.
+--cache-type-k-draft
+q8_0
+--cache-type-v-draft
 q8_0
 --spec-type
 draft-dflash
@@ -31,6 +44,8 @@ deepseek
 --top-k
 64
 --metrics
-# Release model/draft/KV after 5 idle minutes; the next inference reloads them.
+# Release model/draft/vision/KV after 5 idle minutes; the next inference reloads them.
 --sleep-idle-seconds
 300
+--verbosity
+3

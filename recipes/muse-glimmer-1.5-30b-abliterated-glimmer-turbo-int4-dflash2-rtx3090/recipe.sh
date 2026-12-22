@@ -8,11 +8,12 @@ BENCH_BACKEND="llamacpp"
 BENCH_TOKENIZER="meta-models/Muse-Glimmer-1.5-30B"
 BASE_URL="http://127.0.0.1:18101/v1"
 CONTAINER_BASE_URL="http://$NAME:8080/v1"
-SOURCE="NevermindNilas/glimmer-turbo@ae78e6a8d62210a5c3fa80c8fb906c81b1fa807c; mrfakename/Muse-Glimmer-1.5-30B-abliterated@ab706eaaf09371da243405ac1c270a35347b28ca"
+SOURCE="NevermindNilas/glimmer-turbo@37769c21b5dd7a5bb2115a127153a37ac525bb2d; mrfakename/Muse-Glimmer-1.5-30B-abliterated@ab706eaaf09371da243405ac1c270a35347b28ca"
 IMAGE="lab/$NAME"
 NETWORK="llm-sandbox"
 TARGET_FILE="Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
 DRAFT_FILE="dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+MMPROJ_FILE="mmproj-Muse-Glimmer-1.5-30B-INT4.gguf"
 ADAPTER_FILE="abliteration-lora.gguf"
 
 _glimmer_init() {
@@ -50,7 +51,7 @@ up() {
     local capability
     local -a server_args=()
     [[ "$data_dir" == /* ]] || { printf 'GLIMMER_DATA_DIR must be absolute\n' >&2; return 1; }
-    [[ -s "$data_dir/models/$TARGET_FILE" && -s "$data_dir/models/$DRAFT_FILE" && -s "$data_dir/models/$ADAPTER_FILE" && -s "$data_dir/api-key" ]] || {
+    [[ -s "$data_dir/models/$TARGET_FILE" && -s "$data_dir/models/$DRAFT_FILE" && -s "$data_dir/models/$MMPROJ_FILE" && -s "$data_dir/models/$ADAPTER_FILE" && -s "$data_dir/api-key" ]] || {
         printf 'Prepare first: python3 recipes/%s/prepare.py\n' "$NAME" >&2; return 1;
     }
     [[ "$(uname -m)" == x86_64 ]] || { printf 'This recipe requires an amd64 host\n' >&2; return 1; }
@@ -75,8 +76,8 @@ up() {
         -p '127.0.0.1:18101:8080' \
         --mount "type=bind,src=$data_dir/models,dst=/models,readonly" \
         --mount "type=bind,src=$data_dir/api-key,dst=/run/secrets/glimmer-api-key,readonly" \
-        --env SPEC_TREE_N=32 --env SPEC_TREE_GROW=0.01,0.5,0.8 \
-        --env GLIMMER_ATTN_W8=0 --env GGML_CUDA_U4_BITS=12 \
+        --env SPEC_TREE_N=32 --env SPEC_TREE_GROW=0.01,0.5,0.8,0.1 \
+        --env GLIMMER_ATTN_W8=0 --env GGML_CUDA_U4_BITS=12 --env GLIMMER_MASK_FREE=1 \
         --health-cmd 'curl --fail --silent http://127.0.0.1:8080/health >/dev/null' \
         --health-interval 5s --health-timeout 3s --health-start-period 120s --health-retries 12 \
         "$IMAGE" --model "/models/$TARGET_FILE" --model-draft "/models/$DRAFT_FILE" \
@@ -111,12 +112,13 @@ recipe_guide() {
     cat <<'EOF'
 Host setup (first time only):
   bash "recipes/$NAME/setup-host.sh"
-Prepare exact official target/draft + pinned abliteration LoRA and optional OpenCode:
+Prepare official target/draft/vision projector + pinned abliteration LoRA and optional OpenCode:
   python3 "recipes/$NAME/prepare.py" --opencode
   export TOOL_EVAL_API_KEY="$(cat "${GLIMMER_DATA_DIR:-$HOME/.cache/llm-sandbox/glimmer}/api-key")"
 Build, then launch separately:
   ./lab build "$NAME"
   ./lab up "$NAME" --follow
+GPU vision and 512K context are enabled; validate peak VRAM with scripts/verify-muse-vision.py.
 After 300 idle seconds the model sleeps; the next inference reloads it automatically.
 Ctrl+C ends logs only. When model loading completes:
   ./lab status "$NAME"
