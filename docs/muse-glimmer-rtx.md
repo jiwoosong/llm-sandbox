@@ -13,7 +13,7 @@ timestamp: 2026-12-22
 | RTX 3090 | `muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx3090` | `http://127.0.0.1:18100/v1` | `86-real` |
 | RTX 4090 | `muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx4090` | `http://127.0.0.1:18110/v1` | `89-real` |
 
-두 recipe는 Muse Glimmer **1.5 30B**의 공식 INT4-Q4_K 본체와 INT4 DFlash2를 사용한다. GPU 한 대에서 model + draft를 모두 offload한다. 기본 profile은 text/image/tool use, 512K context, target/draft Q8_0 KV, 한 slot, batch 512 / microbatch 256, draft 최대 15 tokens, adaptive draft tree 최대 32 rows다. upstream의 3090 전용 compact INT4·fused kernels·draft-tree 경로를 사용하며 4090은 native Ada 코드로 빌드한다.
+두 recipe는 Muse Glimmer **1.5 30B**의 공식 INT4-Q4_K 본체와 INT4 DFlash2를 사용한다. GPU 한 대에서 model + draft를 모두 offload한다. 기본 profile은 text/image/tool use, 512K context, target Q4_0 / draft Q8_0 KV, 한 slot, batch 256 / microbatch 128, draft 최대 15 tokens, adaptive draft tree 최대 32 rows다. upstream의 3090 전용 compact INT4·fused kernels·draft-tree 경로를 사용하며 4090은 native Ada 코드로 빌드한다.
 
 **여기서 최적화는 해당 fast path와 GPU별 native build를 뜻한다. 4090의 실측 최적값이나 두 GPU의 최고 속도를 확정한 것은 아니다.** upstream은 3090에서 측정했으며, 이 저장소의 두 CUDA 이미지 빌드·실기 추론·품질/속도 benchmark는 추가 검증이 필요하다. 기존 ARM64 DGX Spark recipe와는 별도의 amd64 recipe다.
 
@@ -117,11 +117,11 @@ Docker healthcheck의 `/health`와 `lab status`가 사용하는 `/v1/models`는 
 - `Dockerfile`: source, patches, CUDA images, native SM, CMake build configuration을 고정한다.
 - `model.json`: 동일한 target/draft model revision·bytes·checksum을 고정한다.
 
-기본 context는 524,288 tokens(512K)다. 메모리 절감용 mask-free attention을 포함하는 pinned source를 사용하며, 이미지 prefill 최대 batch는 512 tokens다. Context를 바꾸려면 `down` → `serve.args`의 `--ctx-size` 값 수정 → `prepare.py --clients-only` → `up` 순서로 적용한다. Context/KV/parallelism 변경은 fast path와 memory 사용에 영향을 주므로 새 recipe hash로 비교한다.
+기본 context는 524,288 tokens(512K)다. 메모리 절감용 mask-free attention을 포함하는 pinned source를 사용하며, 이미지 prefill 최대 batch는 256 tokens다. Context를 바꾸려면 `down` → `serve.args`의 `--ctx-size` 값 수정 → `prepare.py --clients-only` → `up` 순서로 적용한다. Context/KV/parallelism 변경은 fast path와 memory 사용에 영향을 주므로 새 recipe hash로 비교한다.
 
 `GLIMMER_ATTN_W8=1`은 다른 attention schedule이며 upstream의 3090 간에도 결과가 달랐다. `GGML_CUDA_U4_BITS=16`은 compact INT4 activation 경로의 정밀도 비교용이다. 이 값은 recipe 파일을 편집하고 동일한 benchmark로 비교한다. 실측 없이 4090에 더 빠르다고 가정하지 않는다. 한 slot에서 draft tree를 사용하며 slot을 늘리면 upstream은 plain draft 경로로 fallback한다.
 
-Template 기본 reasoning은 `high`다. 공식 1.5 template가 지원하는 low/medium/high/xhigh를 사용한다. 일반 sampling은 temperature 1, top-p 0.95, top-k 64이며 benchmark profile가 지정한 값은 이를 override한다. 원본·abliterated 모두 pinned vision projector를 사용한다. 기본 `--mmproj-offload`는 비전 인코더도 GPU에서 실행한다. 512K와 주모델 Q8 KV, DFlash2를 유지하면서 draft KV를 FP16 기본값에서 Q8로 명시하고 batch/microbatch를 512/256으로 낮추고 `GLIMMER_MASK_FREE=1`로 큰 attention mask 할당을 줄인다. **GPU 비전 + 512K가 서버 VRAM 20GB 이내에 드는지는 아직 실측 전이며 보장하지 않는다.**
+Template 기본 reasoning은 `high`다. 공식 1.5 template가 지원하는 low/medium/high/xhigh를 사용한다. 일반 sampling은 temperature 1, top-p 0.95, top-k 64이며 benchmark profile가 지정한 값은 이를 override한다. 원본·abliterated 모두 pinned vision projector를 사용한다. 기본 `--mmproj-offload`는 비전 인코더도 GPU에서 실행한다. 주모델 Q8 KV 후보는 GPU projector 할당에서 OOM이 확인돼, 현재 테스트 후보는 target Q4_0 KV / draft Q8_0 KV, batch/microbatch/image prefill 256/128/256이다. 512K·GPU 비전·공식 INT4 가중치·DFlash2를 유지한다. **Q4 target KV는 Q8 전용 mask-free/fused attention 조건을 만족하지 않아 해당 최적화에서 일반 CUDA attention으로 fallback한다. 캐시 정밀도·속도·장문 품질과 GPU peak는 실측이 필요하며 20GB 달성을 아직 보장하지 않는다.**
 
 ## OpenCode / Tailscale
 
@@ -170,7 +170,7 @@ CLI에서도 설치된 OpenCode 2.5.1의 `run --file`로 확인할 수 있다. `
   --file /absolute/path/to/image.png "첨부 이미지에 무엇이 보이는지 설명해 줘."
 ```
 
-비전은 기본 GPU 실행이며 CPU fallback을 기본값으로 사용하지 않는다. 512K context·주모델/초안 Q8 KV·단일 slot·DFlash2·abliteration LoRA·300초 절전 설정을 함께 사용한다. 초안 KV 정밀도 변경에 따른 acceptance·속도는 GPU 결과에서 확인한다. 절전 시 projector도 해제되며 다음 추론에 함께 로드된다. 이미지 인코더 weights·버퍼와 이미지 토큰 처리까지 포함한 VRAM peak는 아래 테스트로 확인한다.
+비전은 기본 GPU 실행이며 CPU fallback을 기본값으로 사용하지 않는다. 512K context·주모델 Q4/초안 Q8 KV·단일 slot·DFlash2·abliteration LoRA·300초 절전 설정을 함께 시험한다. 캐시 정밀도 변경에 따른 품질·acceptance·속도는 별도 검증이 필요하다. 절전 시 projector도 해제되며 다음 추론에 함께 로드된다. 이미지 인코더 weights·버퍼와 이미지 토큰 처리까지 포함한 VRAM peak는 아래 테스트로 확인한다.
 
 API URL·model ID·인증 키·Tailscale handler는 유지한다. 원격 OpenCode용 template는 기존 hostname으로 `prepare.py --clients-only --tailscale-dns your-pc.your-tailnet.ts.net`을 다시 실행해 이미지 capability를 반영한다.
 

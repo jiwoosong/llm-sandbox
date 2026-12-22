@@ -89,12 +89,12 @@ exec "$@"
     assert run[run.index('--user')+1]==f'{os.getuid()}:{os.getgid()}'
     assert '--pull' in run and run[run.index('--pull')+1]=='never'
     assert 'SPEC_TREE_N=32' in run and 'GLIMMER_ATTN_W8=0' in run and 'GGML_CUDA_U4_BITS=12' in run
-    assert run[run.index('--cache-type-k')+1]=='q8_0' and run[run.index('--parallel')+1]=='1'
+    assert run[run.index('--cache-type-k')+1]=='q4_0' and run[run.index('--parallel')+1]=='1'
     assert run[run.index('--spec-type')+1]=='draft-dflash'
     assert run[run.index('--cache-type-k-draft')+1]=='q8_0' and run[run.index('--cache-type-v-draft')+1]=='q8_0'
     assert 'SPEC_TREE_GROW=0.01,0.5,0.8,0.1' in run
-    assert run[run.index('--ctx-size')+1]=='524288' and run[run.index('--batch-size')+1]=='512'
-    assert run[run.index('--ubatch-size')+1]=='256' and 'GLIMMER_MASK_FREE=1' in run
+    assert run[run.index('--ctx-size')+1]=='524288' and run[run.index('--batch-size')+1]=='256'
+    assert run[run.index('--ubatch-size')+1]=='128' and 'GLIMMER_MASK_FREE=1' in run
     assert run[run.index('--mmproj')+1]=='/models/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf'
     assert '--mmproj-offload' in run and '--no-mmproj-offload' not in run
     assert run.count('--sleep-idle-seconds')==1 and run[run.index('--sleep-idle-seconds')+1]=='300'
@@ -215,6 +215,7 @@ def test_gpu_vision_runner_records_budget_and_cleans_up(tmp_path, monkeypatch, p
             item['size']=1;(cache/'models'/item['filename']).write_text('x')
         (directory/'model.json').write_text(json.dumps(lock))
         shutil.copy2(ROOT/'recipes'/name/'client.json',directory/'client.json')
+        shutil.copy2(ROOT/'recipes'/name/'serve.args',directory/'serve.args')
     calls=[]
     def command(argv,env,capture=False):
         calls.append(argv)
@@ -251,6 +252,8 @@ def test_gpu_vision_runner_records_budget_and_cleans_up(tmp_path, monkeypatch, p
     result=json.loads(report.read_text())
     assert len(result['runs'])==2
     for row in result['runs']:
+        assert row['settings']['ctx-size']=='524288' and row['settings']['cache-type-k']=='q4_0'
+        assert row['settings']['cache-type-k-draft']=='q8_0'
         if ready:
             assert row['context']==524288 and row['vision'] and row['colors_present']
             assert row['model_peak_mib']==peak and row['gpu_total_peak_mib']==23000

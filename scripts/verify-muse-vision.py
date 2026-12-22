@@ -123,6 +123,11 @@ def main():
         for name in names:
             row = {'recipe': name, 'stage': 'startup', 'model_peak_mib': 0, 'gpu_total_peak_mib': 0}
             report['runs'].append(row)
+            words = [line.strip() for line in (ROOT/'recipes'/name/'serve.args').read_text().splitlines()
+                     if line.strip() and not line.lstrip().startswith('#')]
+            settings = ('--ctx-size', '--cache-type-k', '--cache-type-v', '--cache-type-k-draft',
+                        '--cache-type-v-draft', '--batch-size', '--ubatch-size', '--mtmd-batch-max-tokens', '--spec-type')
+            row['settings'] = {flag.removeprefix('--'): words[words.index(flag)+1] for flag in settings if flag in words}
             pids = set()
             stop = threading.Event()
             errors = []

@@ -96,6 +96,16 @@ The preserved retry logs confirm `cudaMalloc` failed while allocating a further 
 
 The initial runner removed containers without preserving their detailed startup logs. The runner now archives previous reports and captures container state/logs before cleanup, records baseline GPU memory and failure stage, and tests this failure path. The corrected mask-free image requires rebuilding; a subsequent no-rebuild retry is allowed only after the stamp matches. No successful GPU vision/512K/budget result is claimed and the PR remains draft.
 
+## Complete-Patch RTX 4090 Retry (2026-12-22)
+
+The corrected images passed the required mask-free SHA stamp check and reached CUDA model allocation, confirming the sm_89 image build completed with the third patch. With target/draft Q8 and 512K requested, the two variants still aborted on the GPU projector's additional 1,587.17 MiB allocation (`cudaMalloc ... out of memory`). Sampled process peaks before this failed allocation were 19,048 / 19,072 MiB; whole-GPU peaks were 22,946 / 22,973 MiB with 3,815 / 3,882 MiB baseline usage. No `/props` success, image response or operational memory-budget pass was obtained. These partial peaks must not be advertised as the final vision footprint.
+
+The next candidate requires a stated tradeoff between lower target KV precision and disabling the optional DFlash2 drafter while retaining the requested 512K/GPU vision. The base INT4 target weights need not change. GPU compilation is now observed on RTX 4090; RTX 3090 compilation/inference and final vision/budget validation remain pending. PR stays draft.
+
+## Next Memory Candidate
+
+The currently prepared, unvalidated candidate keeps 512K, GPU vision, official INT4 weights, LoRA and DFlash2, but changes target K/V cache to Q4_0 while retaining Q8 draft cache. Batch/microbatch/image-prefill sizes are 256/128/256. Source inspection confirms generic CUDA flash attention supports Q4_0, while the specialized fused and mask-free target attention requires Q8_0 and therefore cannot be counted as active for this profile. This trades cache precision and potentially speed/long-context quality for memory. It is a test candidate, not an established optimal or budget-compliant default. Host reports now record the exact KV/buffer settings for each run. Existing corrected CUDA images can be reused; no new image code is introduced by this candidate.
+
 ## Revalidation Triggers
 
 Change engine/base/patch pins, CUDA/driver, quant file/revision, GPU architecture, context/KV/slot count, draft tree settings, precision bits, reasoning defaults or OpenCode version → repeat the corresponding build, correctness and benchmark checks. Use identical prompts/sampling when comparing runs and report C1 separately from queued C2/C4.
