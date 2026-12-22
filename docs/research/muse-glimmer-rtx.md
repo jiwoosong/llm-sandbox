@@ -1,18 +1,29 @@
 ---
 type: Research Note
 title: Muse Glimmer 1.5 RTX Build Pins
-description: glimmer-turbo source/patch/model compatibility and validation boundary for Ampere/Ada.
+description: 24GB recipe selection, exact pins and measured GPU vision validation scope.
 tags: [research, muse-glimmer, glimmer-turbo, cuda, compatibility]
 timestamp: 2026-12-22
 ---
 
 # Muse Glimmer RTX Build Pins
 
-## Selection
+## 24GB Recipe Selection (2026-12-22)
 
-확인일 2026-12-21. 최신 Muse Glimmer 1.5 dense 30B를 선택했다. 24GB Ampere/Ada에서는 BF16 모델 전체를 GPU에 담을 수 없으며, 이번 recipe는 공식 INT4-Q4_K와 DFlash2를 사용하는 glimmer-turbo fast path다. NVFP4 checkpoint를 Blackwell native 경로로 가정하지 않는다.
+The selected default is official QAD INT4-Q4_K target + official INT4 DFlash2 + pinned glimmer-turbo, target Q4_0 K/V, draft Q8_0 K/V, 524,288 context, GPU vision, one slot, batch/microbatch/image-prefill 256/128/256. It preserves the existing rank-2 abliterated LoRA variant, OpenCode/API identities, Docker lifecycle and native 300-second idle sleep. Q4 refers to the **target KV cache** here; the model weights remain the exact official INT4 pack.
 
-Glimmer-turbo upstream은 RTX 3090에서 tuned compact INT4·fused operations·Q8 attention·adaptive draft tree를 공개했다. CUDA 13.5에서 테스트했다고 명시하며 RTX 30 이상은 build 가능 대상으로 설명하지만, maintainer의 직접 성능 검증은 3090이다. 이 recipe의 CUDA 13.0.2 선택은 기존 RTX host의 driver 580+와 native SASS build를 기준으로 한 configured compatibility다. 이 CUDA 버전으로 실제 GPU image를 빌드/실행한 검증은 아직 없다.
+This is the best-supported fit for the combined requirements on the tested desktop, not an established winner of an identical-prompt, identical-hardware quality/speed benchmark. No public result found covers both GPUs, both model variants, GPU vision, this cache configuration and a full 512K workload together.
+
+| Candidate and primary evidence | What the evidence supports | Selection |
+|---|---|---|
+| [glimmer-turbo Linux 3090 benchmark](https://github.com/NevermindNilas/glimmer-turbo/tree/37769c21b5dd7a5bb2115a127153a37ac525bb2d) | Official INT4 + DFlash2/Q8 KV: public 256K suite, 192 token-weighted tok/s vs stock 113; a private 512K-window agent replay reports 235 tok/s at 7K–37K actual prompts. Its documented image setup uses CPU vision. | Retain engine, compact weights and DFlash2; do not copy its speed claims to this Q4/GPU-vision configuration. |
+| [Official INT4 vs other GGUFs on a 24GB L4](https://www.alekseialeinikov.com/en/blog/topics/ai/muse-glimmer-1-5-30b-24gb-gpu-benchmark-vram-speed-quality) | 400-question MMLU-Pro: official INT4 325/400 vs ggml-org Q4_K_M 329/400, inconclusive paired difference; official pack uses less VRAM. DFlash2 helps one client, loses at high concurrency. | Retain the official pack and one-slot draft profile; this is not 3090/4090 or full-512K quality evidence. |
+| [glimmer-turbo-win v0.3.0](https://github.com/ApatheticMioz/glimmer-turbo-win/releases/tag/v0.3.0) | 3090/Windows, Q8 KV at 505K input; hybrid Q4_1-global/Q8-SWA experiments at longer contexts. Different patches/platform, no matching GPU-vision/LoRA test. | Useful long-context follow-up; no untested fork/approximate attention path imported into the Linux default. |
+| [LiteRT-LM / TensorRT RTX](https://huggingface.co/blog/litert-community/muse-glimmer-1p5-in-litertlm) | Original INT4, FP16 KV, 4090 full-512K text workload: 38.9 tok/s, 21,327MiB peak. Bundles vision; DFlash2 is upcoming. No 3090 or this GGUF LoRA validation is supplied. | Promising quality-oriented alternative; not a verified replacement for the requested shared original/LoRA recipe and fast draft decoding. |
+| [Basalt-Ada Muse guide](https://github.com/KurrynDev13/Basalt-Ada/blob/main/docs/models/museglimmer.md) | Ada-compatible routes and dynamic GPU vision exist; its headline speed table explicitly uses a 5090. | Do not treat Blackwell measurements as Ada/Ampere results or change engine without comparable host measurements. |
+| vLLM/SGLang | No primary report located that validates this exact single-24GB, 512K, GPU-vision and GGUF-LoRA combination. | Not selected solely from unrelated multi-GPU or Blackwell throughput reports. |
+
+The Q8-target/Q8-draft profile failed on this 4090 desktop while allocating the additional 1,587.17MiB projector, even after all three patches were included. That is a failure under this host's ~3.8GiB desktop baseline, not proof that Q8 cannot fit on an otherwise idle 24GB card. The chosen Q4-target/Q8-draft profile passed the current host smoke workload. Q4 target cache uses generic CUDA flash attention: **Q8-only fused/mask-free target attention and its quality/speed claims do not apply**. No Q4-vs-Q8 long-context quality comparison was performed.
 
 ## Pinned Inputs
 
@@ -32,83 +43,56 @@ Glimmer-turbo upstream은 RTX 3090에서 tuned compact INT4·fused operations·Q
 
 All three upstream patches must apply, in order (turbo, W8, mask-free), to the exact base commit. Docker build verifies each patch hash before `git apply --check`. It does not run upstream's installer, which combines GPU auto-detection, source build and model download. Source build and model preparation remain explicit independent steps.
 
-## GPU and Runtime Choices
+## Runtime Choices
 
-- 3090 uses `CMAKE_CUDA_ARCHITECTURES=86-real`; 4090 uses `89-real`. It does not depend on the build machine's GPU or target an ARM64 DGX image.
-- `GGML_NATIVE=OFF` keeps the CPU portion portable between the build host and e.g. a 5995WX. CMake Release build and patched CUDA kernels provide the selected optimization; global host-specific compiler flags are not inferred.
-- Runtime defaults use 512K context, q8_0 K/V, one slot, batch/microbatch 512/256, image prefill batch 512, max draft 15 and tree up to 32. `GLIMMER_MASK_FREE=1` enables the upstream position-based attention path to reduce long-context mask memory. GPU vision and 512K fitting under the target VRAM budget remains an unverified objective.
-- `GLIMMER_ATTN_W8=0` is upstream default. It is not universally faster when enabled, even across 3090 hosts. Ada is a candidate for separate measurements.
-- `GGML_CUDA_U4_BITS=12` is upstream compact activation default. Stock and patched arithmetic/RNG order can differ. The patch's distribution-preserving tree design is not a guarantee of bit-identical text or unchanged downstream quality for every prompt.
-- The official template (checked at `meta-models/Muse-Glimmer-1.5-30B@4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa`) accepts low/medium/high/xhigh and defaults to xhigh. Server and OpenCode explicitly start at high; unsupported off/max variants are not advertised.
-- Exact official GGUF layout matters to the compact weight path. Unsloth or arbitrary renamed Q4_K files are not treated as interchangeable despite similar sizes.
-- Authentication uses native `--api-key-file`, mounted read-only. Only the selected GPU is exposed. Cache/key ownership stays with the invoking UID/GID, and only owned containers are restarted/removed.
+- RTX 3090 builds `86-real`; RTX 4090 builds `89-real`. `GGML_NATIVE=OFF` keeps the CPU code portable to e.g. a 5995WX. These are separate Linux amd64 recipes from the existing ARM64 DGX Spark recipes.
+- CUDA 13.0.2 images built and ran on the RTX 4090 host; the 3090 image/inference remain untested. Upstream tuned its kernels on 3090 with CUDA 13.5. Native GPU code does not establish a per-GPU optimum.
+- `SPEC_TREE_N=32`, `SPEC_TREE_GROW=0.01,0.5,0.8,0.1`, max draft 15, `GLIMMER_ATTN_W8=0`, `GGML_CUDA_U4_BITS=12` follow the selected upstream configuration. Stock/patched arithmetic and RNG ordering may differ. Distribution-preserving speculative sampling does not establish identical text across engines or unchanged quality after KV quantization.
+- The source includes the mask-free patch and the image is stamped with its SHA. The host verifier rejects stale images. `GLIMMER_MASK_FREE=1` remains set for compatible Q8 configurations; the current target Q4 cache does not activate that path.
+- Native `--mmproj-offload` explicitly runs vision on GPU. No automatic CPU-vision fallback or context reduction is used for a budget pass.
+- The official template accepts low/medium/high/xhigh and defaults to xhigh. Server/OpenCode explicitly default to high; unsupported off/max variants are not advertised. Runtime image tests explicitly request low to bound output. This is not a benchmark of default high reasoning.
+- Native `--api-key-file` is mounted read-only; only the selected GPU is exposed. Keys/models stay in the user's shared cache. Lifecycle actions only remove owned recipe containers. Existing ports, IDs, credentials and Tailscale routing remain unchanged.
 
-## Validation Performed
+## RTX 4090 Host Result (2026-12-22)
 
-- Official HF model sizes/SHA-256 and revisions checked; no full target/draft model download was performed here.
-- All three required patches applied cleanly to the pinned base, including `--check` before application.
-- Patched source built successfully in CPU-only mode with GCC; `llama-server --help` accepted every selected option name.
-- Upstream `test-tree` passed on its toy Muse model; `test-tree-sampling 5000 8 1` returned OK. These validate the exercised CPU tree path only, not CUDA kernel numerical parity or real model quality.
-- Actual OpenCode 2.5.1 standalone config loading confirmed `glimmer/muse` in the earlier 64K config, without sending inference requests.
-- Lightweight recipe tests cover source-without-side-effects, immutable file verification/reuse, credentials, OpenCode config, single GPU selection, owned-container restart/down, wrong-GPU rejection, sudo dispatch and logs.
+Host run ID `1797945126143701784`, branch configuration `f318692632c5687037883a59464356ecb394679e`; 0.2-second memory sampling. Both corrected images passed the required mask-free SHA label check. Source/model pins are in the table above. Each variant ran separately and was stopped after the check.
 
-Docker socket access is denied in this execution environment, and sudo is blocked by `no_new_privs`. CUDA image compilation, GPU inference, VRAM footprint, cold/warm startup, shutdown timing, quality benchmarks and 3090-vs-4090 speed comparisons remain unverified. These are the next runtime checks, not completed results. Upstream throughput numbers are not inserted into this repository's result catalog.
+| Measurement | Official | Abliterated LoRA |
+|---|---|---|
+| API context / vision | 524,288 / true | 524,288 / true |
+| Actual synthetic prefill | 20,156 tokens | 20,156 tokens |
+| Target / draft K/V | Q4_0 / Q8_0 | Q4_0 / Q8_0 |
+| Model-process peak | 19,850MiB / 19.3848GiB | 19,886MiB / 19.4199GiB |
+| Model-process decimal GB | 20.8142 | 20.8520 |
+| Whole-GPU peak incl desktop | 23,741MiB / 23.1846GiB | 23,681MiB / 23.1260GiB |
+| GPU usage before start | 3,923MiB | 3,825MiB |
+| 1024×1024 image wall time | 0.995s | 1.010s |
+| Image answer | red / green / blue / yellow, correct positions | same, correct positions |
+| 20GiB model-process budget | pass | pass |
+| Decimal 20GB budget | fail | fail |
 
-## Abliterated Variant (2026-12-21)
+The original peak leaves only 823MiB of the reported 24,564MiB GPU free. Larger images, longer prompts or other GPU workloads can exceed that margin. These are sampled smoke-test peaks, not a guarantee for every request.
 
-- Adapter: `mrfakename/Muse-Glimmer-1.5-30B-abliterated@ab706eaaf09371da243405ac1c270a35347b28ca`, `abliteration-lora.gguf`, 15,563,232 bytes, SHA-256 `97a585bd2b44ab335f3612791dc581679fbf6e980e3a3c77fcbbdcc90a64a123`.
-- Downloaded the actual adapter and verified its size/hash. GGUF v3 metadata reports `general.architecture=muse-glimmer`, `general.type=adapter`, `adapter.type=lora`; 208 F32 tensors cover 52 attention-output and FFN-down projection pairs with rank 2. Full target/draft weights were not downloaded for this work.
-- Publisher documents this LoRA against the exact official `Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf`. The speculative drafter is unchanged; the publisher says acceptance may decrease. Publisher evaluations are not this repository's quality results.
-- Pinned `llama-server --help` confirms native `--lora FNAME`. Source inspection confirms target graph LoRA handling and separate draft initialization without adapter loading. The CUDA `ggml_cuda_u4_make_plan` fused LoRA match in `ggml/src/ggml-cuda/u4.cu` requires rank 1; this rank-2 LoRA uses additional/general adapter operations. Base weights remain the exact official INT4 pack, but equal throughput or GPU correctness is not established by source inspection.
-- New standalone RTX variants retain existing engine/build pins and use distinct recipe hashes, model IDs, client configs and ports 18101/18111. No LoRA hot-swap management layer was added. `down`/`up` selects the variant.
-- Offline lifecycle/download tests cover the required adapter, official-file hard-link reuse, per-file pinned adapter URL, hash rejection, repeat prepare without redownload, native LoRA argument and client/model identity. Real CUDA build, model inference, DFlash2 acceptance, VRAM, quality and performance remain unverified under the Docker/sudo restriction described above.
+The short image answer has high speculative acceptance and is not a coding throughput benchmark. The approximately 20K repeated-text prefill validates the exercised memory/API path; it does **not** establish quality or peak memory at a full 512K input. No complete RULER/GPQA/HumanEval comparison, original-vs-LoRA quality parity, 3090 result, or post-vision idle/wake timing is claimed. Use `--prompt-tokens 500000` for a longer allocation/prefill check; this alone is still not a retrieval-quality benchmark.
 
-## Idle Sleep (2026-12-21)
+## Build, Client and Lifecycle Checks
 
-- All four official/abliterated RTX recipes pass native `--sleep-idle-seconds 300`. This is a runtime argument change; engine/build/model pins stay unchanged, and an existing image can be reused after `down`/`up` recreates the container.
-- Checked the pinned CPU-built server's CLI help and source: `server_queue::start_loop()` waits for idle time with no inflight response; `handle_sleeping_state(true)` destroys target and speculative resources, while waking calls `load_model(params_base)` with the same LoRA configuration. This uses the engine's own lifecycle without an external timer/watchdog.
-- `/health`, `/v1/models` and `/props` use `create_response(true)` to bypass wake-up; Docker health polling and `lab status` therefore do not defeat idle sleep. Inference requests use the wake path. `/props` exposes `is_sleeping`.
-- Offline lifecycle checks assert that the actual `docker run` command for each of the four recipes contains exactly one 300-second sleep option. GPU sleep/wake, released VRAM and real model reload latency remain unverified because Docker access is denied in this execution environment.
+- All three required patches apply cleanly to the exact base; each download is SHA-256 checked. The CPU-only server build, native CLI flag inspection, upstream `test-tree` and `test-tree-sampling 5000 8 1` passed. CPU checks do not establish CUDA numerical parity.
+- The actual pinned projector was downloaded into the shared cache and verified (1,664,293,760 bytes). Existing target/draft files are reused; old two-file imports fetch the missing projector. Normal prepare verifies exact file sizes/hashes. All four recipes share the same projector and API key.
+- Abliterated adapter: `mrfakename/Muse-Glimmer-1.5-30B-abliterated@ab706eaaf09371da243405ac1c270a35347b28ca`, `abliteration-lora.gguf`, 15,563,232 bytes, SHA-256 `97a585bd2b44ab335f3612791dc581679fbf6e980e3a3c77fcbbdcc90a64a123`. Actual GGUF metadata: rank 2, 208 F32 tensors across 52 attention/FFN projection pairs. Native LoRA applies to target only; draft is unchanged. Rank-2 uses additional/general operations because the fused LoRA branch only supports rank 1. Runtime smoke success does not establish equal quality or speed.
+- Native `--sleep-idle-seconds 300` destroys target/draft/projector/LoRA/KV resources and reloads on inference. `/health`, `/v1/models`, `/props` bypass wake-up. Source/lifecycle tests cover this behavior; a timed GPU-vision sleep/wake test remains pending.
+- OpenCode 2.5.1 local/remote configs advertise `text,image`, context from `serve.args`, output 8192. The actual pinned CLI rejects root `--model`; use `recipes/$NAME/opencode project my-project` for TUI and `run --model glimmer/muse --file image.png` for CLI. PNG/JPEG/GIF/WebP attachment formats were checked against the pinned docs. No PDF/audio/video input is advertised.
+- Actual OpenCode 2.5.1 `run --standalone --model glimmer/muse --file attachment.png` passed against a temporary mock OpenAI provider: the captured request contained the correct model ID and a base64 PNG `image_url`. This tests client transport; the separate real GPU image test above tests Muse image inference, not a complete live OpenCode-to-GPU round trip.
+- Lightweight tests cover declarative sourcing, exact model reuse/downloads, SHA rejection, keys, local/remote image capabilities/context, missing-projector guards, selected-GPU/owned-container lifecycle, sudo/log dispatch, image patch stamps, memory boundaries and failure diagnostics/cleanup. Raw host reports/logs stay local and are not inserted into the benchmark catalog.
+- The agent cannot access the Docker socket or elevate via sudo (`no_new_privs`). CUDA build/runtime results above came from the user's execution of the tracked host verification script, then review of its saved report/logs. The runner preserves prior reports and captures state/logs before cleanup.
 
-## OpenCode 2.5.1 Launch Flags (2026-12-21)
+## Earlier Failure and Correction
 
-The installed, pinned binary's `--help` rejects root `--model`; `run --help` explicitly supports `--model provider/model#variant`. Interactive launches use the generated config's top-level `model=glimmer/muse` and the recipe wrapper's `OPENCODE_CONFIG`. Use `recipes/$NAME/opencode project my-project` without `--model`. The same correction applies to the Basalt OpenCode guide. Checked actual version/help output with temporary XDG directories; model inference was not needed for this CLI correction.
-
-## Vision Enablement (2026-12-22)
-
-- All four recipes pin `mmproj-Muse-Glimmer-1.5-30B-INT4.gguf` at the same official revision as the target/draft. Downloaded the actual 1,664,293,760-byte file into the existing shared model cache and verified its SHA-256. Startup rejects a missing projector; old `--model-dir` imports containing only target/draft fetch the new sidecar while retaining base-file reuse and checksum validation.
-- Pinned `llama-server --help` supports `--mmproj` and `--mmproj-offload`. The recipe offloads the vision encoder to GPU as requested. Upstream reports only a quick CPU-encoder image/video test, so that report does not validate this GPU vision profile. Source inspection shows image embeddings passing through speculative processing and `destroy()` frees the projector during idle sleep. This is compatibility evidence, not a completed CUDA/quality benchmark.
-- Prepared local and remote OpenCode model capabilities now accept `text,image` and output text. The pinned v2.5.1 attachment guide lists PNG/JPEG/GIF/WebP; no PDF/audio/video capability is advertised. Existing provider/model IDs, keys, ports and workspace behavior are unchanged.
-- Actual OpenCode 2.5.1 `run --standalone --model glimmer/muse --file attachment.png` completed against a temporary local mock OpenAI provider. Captured `/v1/chat/completions` contained a base64 PNG `image_url` part and the correct abliterated model ID. This verifies attachment transport, not Muse visual understanding.
-- Offline tests cover image capability in both generated client configs, required projector guards and CLI arguments across all four recipes, old two-file cache reuse, pinned projector/adapter fetch URLs, checksum failure and repeat prepare without downloads. Docker remains inaccessible, so real image answers, CPU/GPU vision latency, VRAM peaks and post-image DFlash2/idle-sleep behavior require validation after the host recreates its container. The new memory-saving engine pin requires rebuilding runtime images.
-
-## GPU Vision and 512K Candidate (2026-12-22)
-
-- Updated glimmer-turbo to `37769c21b5dd7a5bb2115a127153a37ac525bb2d`; llama.cpp base and official model files are unchanged. All three required patches now apply cleanly. The updated source builds in CPU-only mode, native selected CLI options are present, `test-tree` passes and `test-tree-sampling 5000 8 1` returns OK. These checks do not validate CUDA kernels.
-- The 512K candidate retains Q8 target KV and DFlash2, explicitly quantizes the draft KV from its FP16 default to Q8, enables GPU mmproj and mask-free attention, and reduces batch/microbatch/image prefill sizes to 512/256/512 to reduce temporary buffers. The server process memory target is not yet achieved by evidence. No automatic CPU-vision fallback or context reduction is used to claim compliance.
-- A standard-library host runner builds/tests both variants for the detected sm_86/sm_89 device and records sampled model-process and total GPU peaks, image answers, 512K properties and budget failures. Offline checks cover its 20GiB boundary and cleanup; default prefill is approximately 20K tokens, distinct from full-window quality testing. Actual GPU reports are still pending because the agent has neither Docker socket permission nor sudo elevation (`no_new_privs`), and no host CUDA compiler is installed.
-
-## First RTX 4090 Host Attempt (2026-12-22)
-
-Both variants failed during server startup before `/props`, text prefill or image inference completed. Observed sampled process peaks were 19,646 / 19,670 MiB (19.19 / 19.21 GiB); whole-GPU peaks were 23,664 / 23,579 MiB. These are incomplete startup observations, not operational VRAM or successful budget results. They exceed decimal 20GB even though they are below 20GiB. The user reported another GPU workload was running during the attempt; that alone does not establish the failure cause.
-
-The preserved retry logs confirm `cudaMalloc` failed while allocating a further 1,587.17 MiB for the GPU projector. A build omission was then found: the newer upstream installer requires a third `glimmer-mask-free-attn.patch`, which the initial Dockerfile did not apply, so setting the mask-free environment flag alone had no effect. The corrected Dockerfiles now fetch/hash/apply all three patches and label the mask-free patch SHA; the GPU runner rejects images without that stamp. Target KV stays Q8 and draft KV is explicitly Q8. The resulting complete three-patch source passes CPU build/tree/sampling checks; corrected GPU builds and measurements are pending.
-
-The initial runner removed containers without preserving their detailed startup logs. The runner now archives previous reports and captures container state/logs before cleanup, records baseline GPU memory and failure stage, and tests this failure path. The corrected mask-free image requires rebuilding; a subsequent no-rebuild retry is allowed only after the stamp matches. No successful GPU vision/512K/budget result is claimed and the PR remains draft.
-
-## Complete-Patch RTX 4090 Retry (2026-12-22)
-
-The corrected images passed the required mask-free SHA stamp check and reached CUDA model allocation, confirming the sm_89 image build completed with the third patch. With target/draft Q8 and 512K requested, the two variants still aborted on the GPU projector's additional 1,587.17 MiB allocation (`cudaMalloc ... out of memory`). Sampled process peaks before this failed allocation were 19,048 / 19,072 MiB; whole-GPU peaks were 22,946 / 22,973 MiB with 3,815 / 3,882 MiB baseline usage. No `/props` success, image response or operational memory-budget pass was obtained. These partial peaks must not be advertised as the final vision footprint.
-
-The next candidate requires a stated tradeoff between lower target KV precision and disabling the optional DFlash2 drafter while retaining the requested 512K/GPU vision. The base INT4 target weights need not change. GPU compilation is now observed on RTX 4090; RTX 3090 compilation/inference and final vision/budget validation remain pending. PR stays draft.
-
-## Next Memory Candidate
-
-The currently prepared, unvalidated candidate keeps 512K, GPU vision, official INT4 weights, LoRA and DFlash2, but changes target K/V cache to Q4_0 while retaining Q8 draft cache. Batch/microbatch/image-prefill sizes are 256/128/256. Source inspection confirms generic CUDA flash attention supports Q4_0, while the specialized fused and mask-free target attention requires Q8_0 and therefore cannot be counted as active for this profile. This trades cache precision and potentially speed/long-context quality for memory. It is a test candidate, not an established optimal or budget-compliant default. Host reports now record the exact KV/buffer settings for each run. Existing corrected CUDA images can be reused; no new image code is introduced by this candidate.
+The first 4090 attempts failed during startup, before API readiness or image inference. Logs confirm `cudaMalloc` failed on the additional 1,587.17MiB GPU projector. An initial Dockerfile omission of the separately distributed third mask-free patch was corrected; all three patches and the image SHA guard now have regression checks. The complete-patch Q8-target retry still failed with model-process startup peaks 19,048/19,072MiB and whole-GPU peaks 22,946/22,973MiB. Those are partial allocations and must not be presented as successful vision footprints. The Q4-target profile above is the first successful combined run.
 
 ## Revalidation Triggers
 
-Change engine/base/patch pins, CUDA/driver, quant file/revision, GPU architecture, context/KV/slot count, draft tree settings, precision bits, reasoning defaults or OpenCode version → repeat the corresponding build, correctness and benchmark checks. Use identical prompts/sampling when comparing runs and report C1 separately from queued C2/C4.
+Change source/patch pins, CUDA/driver, quant file/revision, GPU architecture, context/KV/slot count, draft settings, precision bits, reasoning defaults or OpenCode version → repeat relevant build/correctness/benchmark checks. Use identical prompts/sampling for comparisons; distinguish single-stream latency from queued/aggregate throughput. Test the 3090 on its actual host before treating the 4090 measurements as portable results.
 
 ## Sources
 
@@ -117,8 +101,5 @@ Change engine/base/patch pins, CUDA/driver, quant file/revision, GPU architectur
 - [Pinned glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo/tree/37769c21b5dd7a5bb2115a127153a37ac525bb2d)
 - [Pinned llama.cpp](https://github.com/ggml-org/llama.cpp/tree/e922afc6eaafefa3aafe1ef5a806643171b46841)
 - [llama-server CLI/API](https://github.com/ggml-org/llama.cpp/blob/e922afc6eaafefa3aafe1ef5a806643171b46841/tools/server/README.md)
-- [CUDA driver compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)
-
-- [Pinned adapter files and publisher instructions](https://huggingface.co/mrfakename/Muse-Glimmer-1.5-30B-abliterated/tree/ab706eaaf09371da243405ac1c270a35347b28ca)
-
-- [Pinned OpenCode 2.5.1 attachment formats and CLI-visible image handling](https://github.com/anomalyco/opencode/blob/v2.5.1/services/site/src/docs/content/attachments.mdx)
+- [Pinned adapter and publisher instructions](https://huggingface.co/mrfakename/Muse-Glimmer-1.5-30B-abliterated/tree/ab706eaaf09371da243405ac1c270a35347b28ca)
+- [Pinned OpenCode attachment handling](https://github.com/anomalyco/opencode/blob/v2.5.1/services/site/src/docs/content/attachments.mdx)

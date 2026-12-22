@@ -1,4 +1,4 @@
-# GPU vision + 512K candidate: Q4 target KV, Q8 draft KV and DFlash2.
+# GPU vision + 512K profile: Q4 target KV, Q8 draft KV and DFlash2.
 --mmproj
 /models/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf
 --mmproj-offload

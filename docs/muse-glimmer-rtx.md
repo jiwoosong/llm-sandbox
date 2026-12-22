@@ -13,9 +13,9 @@ timestamp: 2026-12-22
 | RTX 3090 | `muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx3090` | `http://127.0.0.1:18100/v1` | `86-real` |
 | RTX 4090 | `muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx4090` | `http://127.0.0.1:18110/v1` | `89-real` |
 
-두 recipe는 Muse Glimmer **1.5 30B**의 공식 INT4-Q4_K 본체와 INT4 DFlash2를 사용한다. GPU 한 대에서 model + draft를 모두 offload한다. 기본 profile은 text/image/tool use, 512K context, target Q4_0 / draft Q8_0 KV, 한 slot, batch 256 / microbatch 128, draft 최대 15 tokens, adaptive draft tree 최대 32 rows다. upstream의 3090 전용 compact INT4·fused kernels·draft-tree 경로를 사용하며 4090은 native Ada 코드로 빌드한다.
+두 recipe는 Muse Glimmer **1.5 30B**의 공식 INT4-Q4_K 본체와 INT4 DFlash2를 사용한다. GPU 한 대에서 model + draft를 모두 offload한다. 기본 profile은 text/image/tool use, 512K context, target Q4_0 / draft Q8_0 KV, 한 slot, batch 256 / microbatch 128, draft 최대 15 tokens, adaptive draft tree 최대 32 rows다. upstream의 compact INT4·draft-tree 경로를 사용하며 4090은 native Ada 코드로 빌드한다. Q8 전용 target attention 최적화는 이 Q4 KV 설정에서 사용하지 않는다.
 
-**여기서 최적화는 해당 fast path와 GPU별 native build를 뜻한다. 4090의 실측 최적값이나 두 GPU의 최고 속도를 확정한 것은 아니다.** upstream은 3090에서 측정했으며, 이 저장소의 두 CUDA 이미지 빌드·실기 추론·품질/속도 benchmark는 추가 검증이 필요하다. 기존 ARM64 DGX Spark recipe와는 별도의 amd64 recipe다.
+**24GB에서 512K·GPU 비전·DFlash2를 함께 쓰기 위한 기본값이다. 모든 엔진 중 최고 품질·속도라는 비교 결과는 아니다.** RTX 4090에서는 원본·abliterated 모두 GPU 이미지 빌드, 512K window 설정, 약 20K prefill과 실제 이미지 응답을 확인했다. RTX 3090용 native build와 동일 설정도 제공하지만 실기 검증은 별도로 필요하다. 기존 ARM64 DGX Spark recipe와는 별도의 amd64 recipe다. 선택 근거와 대안은 [24GB 조사 결과](research/muse-glimmer-rtx.md#24gb-recipe-selection-2026-12-22)를 참고한다.
 
 ## 최초 준비
 
@@ -113,7 +113,7 @@ Docker healthcheck의 `/health`와 `lab status`가 사용하는 `/v1/models`는 
 ## 설정 변경과 비교
 
 - `serve.args`: native llama-server arguments, 한 argument씩 한 줄. Context/KV/slot/sampling 설정을 바꾼다.
-- `recipe.sh`: `SPEC_TREE_N=32`, `SPEC_TREE_GROW=0.01,0.5,0.8`, `GLIMMER_ATTN_W8=0`, `GGML_CUDA_U4_BITS=12`를 명시한다.
+- `recipe.sh`: `SPEC_TREE_N=32`, `SPEC_TREE_GROW=0.01,0.5,0.8,0.1`, `GLIMMER_ATTN_W8=0`, `GGML_CUDA_U4_BITS=12`를 명시한다.
 - `Dockerfile`: source, patches, CUDA images, native SM, CMake build configuration을 고정한다.
 - `model.json`: 동일한 target/draft model revision·bytes·checksum을 고정한다.
 
@@ -121,7 +121,7 @@ Docker healthcheck의 `/health`와 `lab status`가 사용하는 `/v1/models`는 
 
 `GLIMMER_ATTN_W8=1`은 다른 attention schedule이며 upstream의 3090 간에도 결과가 달랐다. `GGML_CUDA_U4_BITS=16`은 compact INT4 activation 경로의 정밀도 비교용이다. 이 값은 recipe 파일을 편집하고 동일한 benchmark로 비교한다. 실측 없이 4090에 더 빠르다고 가정하지 않는다. 한 slot에서 draft tree를 사용하며 slot을 늘리면 upstream은 plain draft 경로로 fallback한다.
 
-Template 기본 reasoning은 `high`다. 공식 1.5 template가 지원하는 low/medium/high/xhigh를 사용한다. 일반 sampling은 temperature 1, top-p 0.95, top-k 64이며 benchmark profile가 지정한 값은 이를 override한다. 원본·abliterated 모두 pinned vision projector를 사용한다. 기본 `--mmproj-offload`는 비전 인코더도 GPU에서 실행한다. 주모델 Q8 KV 후보는 GPU projector 할당에서 OOM이 확인돼, 현재 테스트 후보는 target Q4_0 KV / draft Q8_0 KV, batch/microbatch/image prefill 256/128/256이다. 512K·GPU 비전·공식 INT4 가중치·DFlash2를 유지한다. **Q4 target KV는 Q8 전용 mask-free/fused attention 조건을 만족하지 않아 해당 최적화에서 일반 CUDA attention으로 fallback한다. 캐시 정밀도·속도·장문 품질과 GPU peak는 실측이 필요하며 20GB 달성을 아직 보장하지 않는다.**
+Template 기본 reasoning은 `high`다. 공식 1.5 template가 지원하는 low/medium/high/xhigh를 사용한다. 일반 sampling은 temperature 1, top-p 0.95, top-k 64이며 benchmark profile가 지정한 값은 이를 override한다. 원본·abliterated 모두 pinned vision projector를 사용한다. 기본 `--mmproj-offload`는 비전 인코더도 GPU에서 실행한다. 주모델 Q8 KV 후보는 이 PC에서 GPU projector 할당 OOM이 확인돼, 기본값은 실측을 통과한 target Q4_0 KV / draft Q8_0 KV, batch/microbatch/image prefill 256/128/256이다. 512K·GPU 비전·공식 INT4 가중치·DFlash2를 유지한다. **Q4 target KV는 Q8 전용 mask-free/fused attention 조건을 만족하지 않아 해당 최적화에서 일반 CUDA attention으로 fallback한다. 4090의 측정 workload에서 서버 peak는 19.38/19.42GiB였다. Q4와 Q8의 장문 품질·속도 비교 및 512K 전체 입력 검증은 아직 없다. 십진 20GB 이하를 달성한 것은 아니다.**
 
 ## OpenCode / Tailscale
 
@@ -176,7 +176,16 @@ API URL·model ID·인증 키·Tailscale handler는 유지한다. 원격 OpenCod
 
 ## GPU 비전 / 512K / 메모리 목표 검증
 
-**20GB 이하 달성은 아직 확인되지 않았다.** `scripts/verify-muse-vision.py`는 일반 host terminal에서 Docker 권한을 사용해 해당 GPU의 원본과 abliterated를 차례로 빌드·실행·측정한다. 먼저 위 `prepare.py`로 두 recipe의 파일을 준비한다. 현재 Muse 서버를 중지하고 테스트가 끝나면 GPU를 반환하므로 실행 중인 OpenCode 작업을 마친 뒤 실행한다. 다른 GPU workload는 종료하지 않는다.
+**2026-12-22 RTX 4090 실측: 두 변형 모두 기본 검사를 통과했다.**
+
+| 모델 | 서버 peak | desktop 포함 GPU 전체 peak | 1024px 이미지 응답 |
+|---|---|---|---|
+| 원본 | 19,850MiB / 19.38GiB | 23,741MiB / 23.18GiB | 0.995초, 네 사분면 색상·위치 정답 |
+| Abliterated | 19,886MiB / 19.42GiB | 23,681MiB / 23.13GiB | 1.010초, 네 사분면 색상·위치 정답 |
+
+두 모델 모두 `/props`에서 524,288 context·vision을 확인했고 20,156-token prefill을 처리했다. 이는 **20GiB 서버 프로세스 예산**을 통과한 결과다. 십진수로는 20.81/20.85GB이므로 **20GB 이하 달성으로 표기하지 않는다.** GPU 전체의 남는 공간은 약 0.8GiB여서 다른 GPU 작업이나 큰 이미지·더 긴 입력에서는 OOM이 발생할 수 있다. 전체 512K 품질·속도, 3090 실기 성능, GPU 비전 추가 후 절전/재로딩 시간은 검증 전이다.
+
+`scripts/verify-muse-vision.py`는 일반 host terminal에서 Docker 권한을 사용해 해당 GPU의 원본과 abliterated를 차례로 빌드·실행·측정한다. 먼저 위 `prepare.py`로 두 recipe의 파일을 준비한다. 현재 Muse 서버를 중지하고 테스트가 끝나면 GPU를 반환하므로 실행 중인 OpenCode 작업을 마친 뒤 실행한다. 다른 GPU workload는 종료하지 않는다.
 
 ```bash
 python3 scripts/verify-muse-vision.py --sudo --gpu 0
@@ -220,7 +229,7 @@ export TOOL_EVAL_API_KEY="$(cat "${GLIMMER_DATA_DIR:-$HOME/.cache/llm-sandbox/gl
 
 원본으로 돌아갈 때는 변형을 `./lab down "$NAME"`으로 내린 뒤 기존 공식 recipe를 `up`한다. 두 recipe는 포트가 다르더라도 같은 24GB GPU에서 동시에 실행하는 용도로 구성하지 않았다. 모델 파일과 키는 `down`으로 삭제하지 않는다. Dockerfile은 같은 GPU의 공식 recipe와 같아 기존 build cache를 활용할 수 있다.
 
-Native `--lora /models/abliteration-lora.gguf`는 target에만 적용하고 DFlash2 파일은 수정하지 않는다. Upstream의 compact base-weight 경로를 사용하지만, 이 pin의 fused LoRA branch는 rank 1만 처리한다. **이 rank-2 adapter의 추가 연산·fallback 경로, DFlash2 acceptance, VRAM, 시작/종료 시간, CUDA 추론·품질·속도는 실기 검증이 필요하다.** 원본 throughput 수치를 변형의 결과로 사용하지 않는다.
+Native `--lora /models/abliteration-lora.gguf`는 target에만 적용하고 DFlash2 파일은 수정하지 않는다. Upstream의 compact base-weight 경로를 사용하지만, 이 pin의 fused LoRA branch는 rank 1만 처리한다. **4090에서 LoRA가 포함된 서버의 기동·prefill·이미지 응답·VRAM 측정은 통과했다.** Rank-2 adapter의 품질·속도 비교, 시작/종료·절전/재로딩 시간과 3090 실기 검증은 남아 있다. 원본 throughput 수치를 변형의 결과로 사용하지 않는다.
 
 Tailscale 설정은 자동으로 바꾸지 않는다. 기존 `/v1`을 변형으로 전환하려면 먼저 `sudo tailscale serve status`를 확인하고 직접 적용한다. 3090은 아래 target port를 **18101**로 바꾼다.
 
