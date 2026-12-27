@@ -97,6 +97,60 @@ def recipe_hash(output: str) -> str:
     return match.group(1)
 
 
+def install_docker_stub(root: Path) -> tuple[Path, dict[str, str]]:
+    bin_dir = root / "docker-bin"
+    bin_dir.mkdir()
+    command_log = root / "docker-commands.log"
+    executable = bin_dir / "docker"
+    executable.write_text(
+        textwrap.dedent(
+            r"""#!/usr/bin/env bash
+            set -euo pipefail
+            {
+                printf '%s' "$1"
+                printf '\t%s' "${@:2}"
+                printf '\n'
+            } >> "$DOCKER_LOG"
+
+            case "${1:-}:${2:-}" in
+                info:)
+                    [[ ${STUB_DOCKER_DAEMON_AVAILABLE:-1} == 1 ]]
+                    ;;
+                container:inspect)
+                    if [[ ${3:-} == --format ]]; then
+                        printf '%s\n' "${STUB_DOCKER_CONNECTED:-false}"
+                    else
+                        [[ ${STUB_DOCKER_CONTAINER_EXISTS:-1} == 1 ]]
+                    fi
+                    ;;
+                network:inspect)
+                    [[ ${STUB_DOCKER_NETWORK_EXISTS:-0} == 1 ]]
+                    ;;
+                network:create|network:connect)
+                    ;;
+                *)
+                    printf 'unexpected docker command\n' >&2
+                    exit 64
+                    ;;
+            esac
+            """
+        ),
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "DOCKER_LOG": str(command_log),
+    }
+    return command_log, env
+
+
+def recipe_hash(output: str) -> str:
+    match = re.search(r"^Recipe hash:\s+([0-9a-f]{64})$", output, re.MULTILINE)
+    assert match, output
+    return match.group(1)
+
+
 def install_tool_eval_stub(root: Path) -> tuple[Path, dict[str, str]]:
     bin_dir = root / "test-bin"
     bin_dir.mkdir()
@@ -322,6 +376,57 @@ def test_lifecycle_actions_dispatch_to_recipe_functions(sandbox: Path) -> None:
     ]
 
 
+def test_connect_creates_network_and_attaches_client_container(sandbox: Path) -> None:
+    command_log, env = install_docker_stub(sandbox)
+
+    completed = run_lab(sandbox, "connect", "open-webui", env=env)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "connected open-webui to llm-sandbox" in completed.stdout
+    assert "Network ready" in completed.stdout
+    assert "./lab show <recipe>" in completed.stdout
+    commands = command_log.read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("network\tcreate\t--driver\tbridge\tllm-sandbox") for line in commands)
+    assert "network\tconnect\tllm-sandbox\topen-webui" in commands
+
+
+def test_connect_is_idempotent_for_existing_network_membership(sandbox: Path) -> None:
+    command_log, env = install_docker_stub(sandbox)
+    env.update({"STUB_DOCKER_NETWORK_EXISTS": "1", "STUB_DOCKER_CONNECTED": "true"})
+
+    completed = run_lab(sandbox, "connect", "open-webui", env=env)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "already connected to llm-sandbox" in completed.stdout
+    commands = command_log.read_text(encoding="utf-8").splitlines()
+    assert not any(line.startswith("network\tcreate") for line in commands)
+    assert not any(line.startswith("network\tconnect") for line in commands)
+
+
+def test_connect_rejects_invalid_or_missing_container(sandbox: Path) -> None:
+    invalid = run_lab(sandbox, "connect", "../open-webui")
+    assert invalid.returncode != 0
+    assert "invalid container name" in invalid.stderr
+
+    _command_log, env = install_docker_stub(sandbox)
+    env["STUB_DOCKER_CONTAINER_EXISTS"] = "0"
+    missing = run_lab(sandbox, "connect", "open-webui", env=env)
+    assert missing.returncode != 0
+    assert "Docker container 'open-webui' not found" in missing.stderr
+    assert "start it first" in missing.stderr
+
+
+def test_connect_reports_unreachable_docker_daemon(sandbox: Path) -> None:
+    _command_log, env = install_docker_stub(sandbox)
+    env["STUB_DOCKER_DAEMON_AVAILABLE"] = "0"
+
+    completed = run_lab(sandbox, "connect", "open-webui", env=env)
+
+    assert completed.returncode != 0
+    assert "Docker daemon is not reachable" in completed.stderr
+    assert "Docker container 'open-webui' not found" not in completed.stderr
+
+
 def test_show_parses_metadata_and_hashes_recipe_contents(sandbox: Path) -> None:
     recipe_dir = write_recipe(sandbox, "hashable")
     dockerfile = recipe_dir / "Dockerfile"
@@ -344,6 +449,59 @@ def test_show_parses_metadata_and_hashes_recipe_contents(sandbox: Path) -> None:
     assert recipe_hash(run_lab(sandbox, "show", "hashable").stdout) == first_hash
     dockerfile.write_text("FROM busybox\n", encoding="utf-8")
     assert recipe_hash(run_lab(sandbox, "show", "hashable").stdout) != first_hash
+
+
+def test_show_distinguishes_recipe_source_image_and_model_revision(sandbox: Path) -> None:
+    recipe_dir = write_recipe(sandbox, "provenance")
+    recipe = recipe_dir / "recipe.sh"
+    recipe.write_text(
+        recipe.read_text(encoding="utf-8")
+        + '\nSOURCE_URL="https://example.com/author/recipe"\n'
+        + 'UPSTREAM_IMAGE="example/runtime@sha256:abc"\n'
+        + 'MODEL_REVISION="pinned-model-revision"\n',
+        encoding="utf-8",
+    )
+
+    completed = run_lab(sandbox, "show", "provenance")
+
+    assert completed.returncode == 0, completed.stderr
+    assert "Source:       test-suite" in completed.stdout
+    assert "Source URL:    https://example.com/author/recipe" in completed.stdout
+    assert "Runtime image: example/runtime@sha256:abc" in completed.stdout
+    assert "Model revision: pinned-model-revision" in completed.stdout
+
+
+def test_optional_provenance_does_not_leak_into_a_minimal_recipe(sandbox: Path) -> None:
+    write_recipe(sandbox, "minimal", include_optional_metadata=False)
+    env = {
+        "SOURCE_URL": "https://example.com/unrelated",
+        "UPSTREAM_IMAGE": "unrelated/upstream:latest",
+        "BASE_IMAGE": "unrelated/base:latest",
+        "MODEL_REVISION": "unrelated-revision",
+    }
+
+    completed = run_lab(sandbox, "show", "minimal", env=env)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "Source:       custom" in completed.stdout
+    assert "Source URL:" not in completed.stdout
+    assert "Runtime image:" not in completed.stdout
+    assert "Model revision:" not in completed.stdout
+
+
+@pytest.mark.parametrize("source_url", ["file:///tmp/recipe", "https://example.com/\nbroken"])
+def test_show_rejects_invalid_source_url(sandbox: Path, source_url: str) -> None:
+    recipe_dir = write_recipe(sandbox, "invalid-source")
+    recipe = recipe_dir / "recipe.sh"
+    recipe.write_text(
+        recipe.read_text(encoding="utf-8") + f'\nSOURCE_URL="{source_url}"\n',
+        encoding="utf-8",
+    )
+
+    completed = run_lab(sandbox, "show", "invalid-source")
+
+    assert completed.returncode != 0
+    assert "SOURCE_URL" in completed.stderr
 
 
 def test_status_uses_recipe_status_function(sandbox: Path) -> None:
@@ -492,6 +650,35 @@ def test_successful_bench_records_native_result_and_appends_index(sandbox: Path)
     assert "--scenario-pack" in invocations[1]
     assert "--pack-only" in invocations[1].split("\t")
     assert "--hardmode" not in invocations[1]
+
+
+def test_bench_uses_pinned_tokenizer_snapshot_without_hf_ref(sandbox: Path) -> None:
+    recipe_dir = write_recipe(sandbox, "pinned")
+    revision = "a" * 40
+    recipe = recipe_dir / "recipe.sh"
+    recipe.write_text(
+        recipe.read_text(encoding="utf-8") + f'MODEL_REVISION="{revision}"\n',
+        encoding="utf-8",
+    )
+    hf_home = sandbox / "hf-cache"
+    tokenizer = (
+        hf_home
+        / "hub"
+        / "models--org--pinned"
+        / "snapshots"
+        / revision
+        / "tokenizer.json"
+    )
+    tokenizer.parent.mkdir(parents=True)
+    tokenizer.write_text("{}\n", encoding="utf-8")
+    command_log, env = install_tool_eval_stub(sandbox)
+    env["HF_HOME"] = "hf-cache"
+
+    completed = run_lab(sandbox, "bench", "pinned", env=env)
+
+    assert completed.returncode == 0, completed.stderr
+    invocation = command_log.read_text(encoding="utf-8").splitlines()[1]
+    assert f"--tokenizer\t{tokenizer}" in invocation
 
 
 def test_hard_bench_adds_hardmode_and_records_profile(sandbox: Path) -> None:

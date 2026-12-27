@@ -8,6 +8,7 @@ RAW_DIR="$RESULTS_DIR/raw"
 INDEX_FILE="$RESULTS_DIR/index.jsonl"
 BENCH_PROFILES_DIR="$LAB_ROOT/bench/profiles"
 REPORT_SCRIPT="$LAB_ROOT/scripts/report.py"
+DOCKER_NETWORK="llm-sandbox"
 
 _lab_usage() {
     cat <<'EOF'
@@ -17,6 +18,7 @@ Usage:
   ./lab guide [recipe]     recipe별 실행 순서 (기본: Qwen4 RTX 3090)
   ./lab list
   ./lab show <recipe>
+  ./lab connect <client-container>
   ./lab build <recipe>
   ./lab up <recipe> [--logs | --follow]
   ./lab logs <recipe> [--follow]   (recipes with Docker log support)
@@ -49,6 +51,12 @@ _lab_validate_recipe_name() {
         _lab_die "invalid recipe name '$recipe' (use letters, numbers, dot, underscore, or dash)"
 }
 
+_lab_validate_container_name() {
+    local container=${1:-}
+    [[ "$container" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] ||
+        _lab_die "invalid container name '$container' (use letters, numbers, dot, underscore, or dash)"
+}
+
 _lab_resolve_recipe_dir() {
     local recipe=$1
     local candidate resolved
@@ -74,13 +82,26 @@ _lab_validate_metadata_value() {
         _lab_die "recipe metadata '$key' must be a single line without tabs"
 }
 
+_lab_cached_hf_tokenizer() {
+    local repo_id=$1 revision=$2
+    local hub_cache repo_cache tokenizer tokenizer_dir
+
+    [[ "$revision" =~ ^[0-9a-fA-F]{40,64}$ ]] || return 1
+    hub_cache=${HF_HUB_CACHE:-${HF_HOME:-${HOME}/.cache/huggingface}/hub}
+    repo_cache=${repo_id//\//--}
+    tokenizer="$hub_cache/models--$repo_cache/snapshots/$revision/tokenizer.json"
+    [[ -f "$tokenizer" ]] || return 1
+    tokenizer_dir=$(cd -- "${tokenizer%/*}" && pwd -P) || return 1
+    printf '%s/%s\n' "$tokenizer_dir" "${tokenizer##*/}"
+}
+
 _lab_load_recipe() {
     local requested=$1
-    local key value
+    local key value cached_tokenizer
 
     DIR=$(_lab_resolve_recipe_dir "$requested")
-    unset NAME MODEL ENGINE BASE_URL CONTAINER_BASE_URL SERVED_MODEL SOURCE BENCH_BACKEND
-    unset BENCH_TOKENIZER
+    unset NAME MODEL ENGINE BASE_URL CONTAINER_BASE_URL SERVED_MODEL SOURCE SOURCE_URL BENCH_BACKEND
+    unset BENCH_TOKENIZER MODEL_REVISION UPSTREAM_IMAGE BASE_IMAGE
     unset -f build up down status recipe_guide docker_logs 2>/dev/null || true
 
     # recipe.sh is trusted, repository-owned code. It must be declarative when sourced.
@@ -99,15 +120,27 @@ _lab_load_recipe() {
 
     SERVED_MODEL=${SERVED_MODEL:-$MODEL}
     SOURCE=${SOURCE:-custom}
+    SOURCE_URL=${SOURCE_URL:-}
     BENCH_BACKEND=${BENCH_BACKEND:-$ENGINE}
     BENCH_TOKENIZER=${BENCH_TOKENIZER:-}
     if [[ -z "$BENCH_TOKENIZER" && "$MODEL" =~ ^[^/@:[:space:]]+/[^/@:[:space:]]+$ ]]; then
         BENCH_TOKENIZER=$MODEL
+        if cached_tokenizer=$(_lab_cached_hf_tokenizer "$MODEL" "${MODEL_REVISION:-}"); then
+            BENCH_TOKENIZER=$cached_tokenizer
+        fi
     fi
     CONTAINER_BASE_URL=${CONTAINER_BASE_URL:-}
     _lab_validate_metadata_value SERVED_MODEL "$SERVED_MODEL"
     _lab_validate_metadata_value SOURCE "$SOURCE"
     _lab_validate_metadata_value BENCH_BACKEND "$BENCH_BACKEND"
+    if [[ -n "$SOURCE_URL" ]]; then
+        _lab_validate_metadata_value SOURCE_URL "$SOURCE_URL"
+        [[ "$SOURCE_URL" == http://* || "$SOURCE_URL" == https://* ]] ||
+            _lab_die "recipe '$requested' SOURCE_URL must start with http:// or https://"
+    fi
+    for key in MODEL_REVISION UPSTREAM_IMAGE BASE_IMAGE; do
+        [[ -z "${!key:-}" ]] || _lab_validate_metadata_value "$key" "${!key}"
+    done
     if [[ -n "$BENCH_TOKENIZER" ]]; then
         _lab_validate_metadata_value BENCH_TOKENIZER "$BENCH_TOKENIZER"
     fi
@@ -231,7 +264,16 @@ _lab_show() {
         printf 'Recipe hash:  %s\n' "$hash"
         printf 'Engine:       %s\n' "$ENGINE"
         printf 'Source:       %s\n' "$SOURCE"
+        if [[ -n "$SOURCE_URL" ]]; then
+            printf 'Source URL:    %s\n' "$SOURCE_URL"
+        fi
+        if [[ -n "${UPSTREAM_IMAGE:-${BASE_IMAGE:-}}" ]]; then
+            printf 'Runtime image: %s\n' "${UPSTREAM_IMAGE:-$BASE_IMAGE}"
+        fi
         printf 'Model:        %s\n' "$MODEL"
+        if [[ -n "${MODEL_REVISION:-}" ]]; then
+            printf 'Model revision: %s\n' "$MODEL_REVISION"
+        fi
         printf 'Served model: %s\n' "$SERVED_MODEL"
         if [[ -n "$BENCH_TOKENIZER" ]]; then
             printf 'Tokenizer:    %s\n' "$BENCH_TOKENIZER"
@@ -245,6 +287,32 @@ _lab_show() {
             printf '  %s\n' "${file#./}"
         done < <(cd -- "$DIR" && find . -type f -print | LC_ALL=C sort)
     )
+}
+
+_lab_connect() {
+    local container=$1
+    local connected
+
+    _lab_validate_container_name "$container"
+    _lab_require_command docker
+    docker info >/dev/null 2>&1 ||
+        _lab_die "Docker daemon is not reachable; check that Docker is running and your user can access it"
+    docker container inspect "$container" >/dev/null 2>&1 ||
+        _lab_die "Docker container '$container' not found; start it first and retry"
+
+    docker network inspect "$DOCKER_NETWORK" >/dev/null 2>&1 ||
+        docker network create --driver bridge "$DOCKER_NETWORK" >/dev/null
+
+    connected=$(docker container inspect --format \
+        "{{if index .NetworkSettings.Networks \"$DOCKER_NETWORK\"}}true{{else}}false{{end}}" \
+        "$container")
+    if [[ "$connected" == true ]]; then
+        printf '%s is already connected to %s\n' "$container" "$DOCKER_NETWORK"
+    else
+        docker network connect "$DOCKER_NETWORK" "$container"
+        printf 'connected %s to %s\n' "$container" "$DOCKER_NETWORK"
+    fi
+    printf "Network ready. Add a recipe's Docker URL in the client; find it with './lab show <recipe>'.\n"
 }
 
 _lab_run_action() {
@@ -265,6 +333,7 @@ _lab_run_action() {
             printf '    Host API:      %s\n' "$BASE_URL"
             if [[ -n "$CONTAINER_BASE_URL" ]]; then
                 printf '    Docker API:    %s\n' "$CONTAINER_BASE_URL"
+                printf '    Docker setup:  ./lab connect <client-container>\n'
             fi
             printf '    Readiness:     ./lab status %s\n' "$NAME"
             if declare -F docker_logs >/dev/null; then
@@ -490,6 +559,10 @@ main() {
         show)
             _lab_expect_args 2 "$#"
             _lab_show "$2"
+            ;;
+        connect)
+            _lab_expect_args 2 "$#"
+            _lab_connect "$2"
             ;;
         up|logs)
             if (( $# == 2 )); then

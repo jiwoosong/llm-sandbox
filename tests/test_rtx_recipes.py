@@ -14,6 +14,9 @@ def test_rtx_prepare_compose_and_explicit_lifecycle(tmp_path, name):
     recipe = ROOT / 'recipes' / name
     cache = tmp_path / 'cache with spaces'
     tools = tmp_path / 'bin'; tools.mkdir()
+    # The simulated RTX machine is amd64 even on a DGX Spark test host.
+    (tools / 'uname').write_text('#!/bin/sh\necho x86_64\n')
+    (tools / 'uname').chmod(0o755)
     calls = tmp_path / 'docker.jsonl'
     docker = tools / 'docker'
     docker.write_text('''#!/usr/bin/env python3

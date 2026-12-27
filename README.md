@@ -5,6 +5,14 @@
 - 공통 명령: root `lab` CLI
 - Recipe 내부: Docker, SparkRun, source build, shell command 그대로 사용
 
+## DGX Spark 한 대에서 시작하기
+
+[2026-12-27 선택 가이드와 실행 명령](docs/dgx-spark/single-spark-2026-12-27.md) · [공개 설정 187개와 출처](docs/dgx-spark/recipe-catalog-2026-12-27.csv)
+
+- 한 명이 코딩할 때는 `qwen4-35b-a3b-basalt-lab`, 긴 문서·이미지에는 `muse-glimmer15-30b-vllm-diffbot`, 동시 요청에는 `mistral5-nano-95b-a7b-vllm-djordje`부터 비교한다.
+- 새 구성 8개는 외부 측정과 배포 사양을 기준으로 선정했다. 로컬 GPU 검증은 아직 진행하지 않았다. 한 번에 한 모델만 올리고 각 `CONFIG.md`에서 필요한 용량과 인증 조건을 확인한다.
+- NVIDIA Sync에서 포트 8006을 전달하는 경우 `export LAB_PORT=8006`을 적용한다. 같은 Docker 데몬의 클라이언트는 `./lab connect open-webui`로 연결하고 `./lab show <recipe>`의 Docker URL을 쓴다.
+
 ## 처음 설치
 
 ### Host 환경

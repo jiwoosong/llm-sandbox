@@ -1,6 +1,6 @@
 # PROJECT
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-27
 
 ## Human Brief
 
@@ -69,6 +69,9 @@ Last reviewed: 2026-12-22
 
 ### Current State
 
+- [단일 DGX Spark 조사](docs/dgx-spark/single-spark-2026-12-27.md)와 공개 설정 187개 정리. Qwen4, Mistral 5 Nano, Muse Glimmer 1.5, Hy4.1 Flash용 ARM64 레시피 8개 추가. Bash·BuildKit·오프라인 테스트 완료, GPU 기동과 성능 검증 대기.
+- `lab show`에서 출처 URL과 리비전을 확인하고, `lab connect`로 사용자가 지정한 Docker 클라이언트를 명시적으로 연결.
+
 - Muse Glimmer 1.5 30B glimmer-turbo INT4+DFlash2 RTX 3090/4090 native CUDA recipe 추가; source/CPU-tree checks 완료, CUDA image·GPU benchmark 대기
 - Muse Glimmer abliterated LoRA RTX 3090/4090 변형 추가; adapter hash/format·offline lifecycle 확인, CUDA 추론·품질·속도 검증 대기
 - Muse 원본·abliterated 4개 recipe에 300초 자동 절전/요청 시 재로딩 설정; GPU VRAM 반환·재로딩 시간 실측 대기
@@ -88,5 +91,7 @@ Last reviewed: 2026-12-22
 - Precision/quantization, speculative decoding/MTP, serving memory를 학습용 concept note로 정리
 
 ### Next Checkpoint
+
+단일 Spark에서 Qwen4 Basalt와 NVIDIA vLLM의 동일 한국어 도구 과제, Muse의 문서 추출, Mistral의 단일·동시 요청을 차례로 검증.
 
 P0 recipe를 privacy/tool/instruction/reasoning/interactive/document profile로 측정하고 matrix coverage를 채움.

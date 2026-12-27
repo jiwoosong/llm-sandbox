@@ -23,6 +23,9 @@ STRATA = 'muse-glimmer-1.5-30b-chips-strata-rtx3090'
 def test_glimmer_lifecycle_single_gpu_and_client_config(tmp_path, name):
     recipe = ROOT / 'recipes' / name
     cache = tmp_path / 'shared cache'; tools = tmp_path / 'bin'; tools.mkdir()
+    # The simulated RTX machine is amd64 even on a DGX Spark test host.
+    (tools / 'uname').write_text('#!/bin/sh\necho x86_64\n')
+    (tools / 'uname').chmod(0o755)
     log = tmp_path / 'docker.jsonl'
     (tools / 'docker').write_text('''#!/usr/bin/env python3
 import json,os,sys
