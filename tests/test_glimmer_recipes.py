@@ -15,7 +15,11 @@ NAMES = ['muse-glimmer-1.5-30b-glimmer-turbo-int4-dflash2-rtx3090',
 ABLITERATED = [name.replace('-30b-', '-30b-abliterated-') for name in NAMES]
 
 
-@pytest.mark.parametrize('name', NAMES + ABLITERATED)
+TURBO = 'muse-glimmer-1.5-30b-abliterated-turbo-256k-rtx3090'
+STRATA = 'muse-glimmer-1.5-30b-chips-strata-rtx3090'
+
+
+@pytest.mark.parametrize('name', NAMES + ABLITERATED + [TURBO, STRATA])
 def test_glimmer_lifecycle_single_gpu_and_client_config(tmp_path, name):
     recipe = ROOT / 'recipes' / name
     cache = tmp_path / 'shared cache'; tools = tmp_path / 'bin'; tools.mkdir()
@@ -50,6 +54,33 @@ exec "$@"
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     shown=lab('show'); assert shown.returncode==0,shown.stderr
     assert name in shown.stdout and not log.exists() and not cache.exists()
+    if name == STRATA:
+        assert 'glimmer-chips-ud-q4_k_xl' in shown.stdout
+        assert lab('up').returncode != 0
+        assert not any(c[0] == 'run' for c in commands())
+        prepare = ['python3', str(recipe/'prepare.py')]
+        subprocess.run(prepare, env=env, capture_output=True, check=True)
+        key = (cache/'api-key').read_text().strip()
+        assert key and (cache/'api-key').stat().st_mode & 0o777 == 0o600
+        subprocess.run(prepare, env=env, capture_output=True, check=True)
+        assert (cache/'api-key').read_text().strip() == key
+        assert lab('build').returncode == 0
+        image = next(c[-1] for c in commands() if c[0] == 'pull')
+        assert '0.2.44-cuda13@sha256:' in image
+        assert lab('up', '--follow').returncode == 0
+        run = next(c for c in commands() if c[0] == 'run')
+        assert run[-1] == image and '127.0.0.1:18103:8080' in run
+        assert 'device=2' in run and key not in log.read_text()
+        assert 'API_KEY_FILE=/secrets/glimmer-api-key' in run
+        settings = Path(run[run.index('--env-file') + 1]).read_text().splitlines()
+        assert {'MODEL=CHiPS-UD-Q4_K_XL', 'FAMILY=glimmer', 'CONTEXT=262144', 'KV=q8_0'} <= set(settings)
+        env.update(EXISTS='1', OWNER='unrelated')
+        assert lab('down').returncode != 0
+        assert not any(c[0] in ('stop','rm') for c in commands())
+        env.pop('OWNER')
+        assert lab('down').returncode == 0 and ['rm',name] in commands()
+        return
+    context, kv, batch = (262144, 'q8_0', '512') if name == TURBO else (524288, 'q4_0', '256')
     prepared=subprocess.run(['python3',str(recipe/'prepare.py'),'--clients-only','--tailscale-dns','demo.tail0000.ts.net'],
                             env=env,capture_output=True,text=True,check=True)
     key=(cache/'api-key').read_bytes(); assert key and key.decode().strip() not in prepared.stdout
@@ -58,11 +89,11 @@ exec "$@"
     assert (cache/'api-key').read_bytes()==key
     client=json.loads((cache/'clients'/name/'opencode.json').read_text())
     model=client['providers']['glimmer']['models']['muse']
-    assert model['modelID']==name and model['limit']['context']==524288
+    assert model['modelID']==name and model['limit']['context']==context
     assert {v['id'] for v in model['variants']}=={'low','medium','high','xhigh'}
     assert model['body']['top_k']==64
     assert model['capabilities']['input']==['text','image'] and model['capabilities']['output']==['text']
-    assert ('Abliterated' in model['name']) == (name in ABLITERATED)
+    assert ('Abliterated' in model['name']) == (name in ABLITERATED + [TURBO])
     remote=json.loads((cache/'clients'/name/'opencode-remote.json').read_text())
     assert remote['providers']['glimmer']['settings']['apiKey']=='{env:LOCAL_GLIMMER_API_KEY}'
     assert remote['providers']['glimmer']['models']['muse']['capabilities']['input']==['text','image']
@@ -77,7 +108,7 @@ exec "$@"
     missing=lab('up');assert missing.returncode!=0 and 'Prepare first' in missing.stderr
     assert not any(c[0]=='run' for c in commands())
     projector.write_text('model-stub')
-    if name in ABLITERATED:
+    if name in ABLITERATED + [TURBO]:
         adapter=cache/'models/abliteration-lora.gguf'
         adapter.unlink();log.unlink()
         missing=lab('up');assert missing.returncode!=0 and 'Prepare first' in missing.stderr
@@ -89,16 +120,16 @@ exec "$@"
     assert run[run.index('--user')+1]==f'{os.getuid()}:{os.getgid()}'
     assert '--pull' in run and run[run.index('--pull')+1]=='never'
     assert 'SPEC_TREE_N=32' in run and 'GLIMMER_ATTN_W8=0' in run and 'GGML_CUDA_U4_BITS=12' in run
-    assert run[run.index('--cache-type-k')+1]=='q4_0' and run[run.index('--parallel')+1]=='1'
+    assert run[run.index('--cache-type-k')+1]==kv and run[run.index('--cache-type-v')+1]==kv and run[run.index('--parallel')+1]=='1'
     assert run[run.index('--spec-type')+1]=='draft-dflash'
     assert run[run.index('--cache-type-k-draft')+1]=='q8_0' and run[run.index('--cache-type-v-draft')+1]=='q8_0'
     assert 'SPEC_TREE_GROW=0.01,0.5,0.8,0.1' in run
-    assert run[run.index('--ctx-size')+1]=='524288' and run[run.index('--batch-size')+1]=='256'
+    assert run[run.index('--ctx-size')+1]==str(context) and run[run.index('--batch-size')+1]==batch
     assert run[run.index('--ubatch-size')+1]=='128' and 'GLIMMER_MASK_FREE=1' in run
     assert run[run.index('--mmproj')+1]=='/models/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf'
     assert '--mmproj-offload' in run and '--no-mmproj-offload' not in run
     assert run.count('--sleep-idle-seconds')==1 and run[run.index('--sleep-idle-seconds')+1]=='300'
-    if name in ABLITERATED:
+    if name in ABLITERATED + [TURBO]:
         assert run[run.index('--lora')+1]=='/models/abliteration-lora.gguf'
         assert '--lora-init-without-apply' not in run and run.count('--lora')==1
     else:
