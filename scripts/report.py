@@ -28,12 +28,12 @@ CATEGORIES = [
 COLORS = ["#4263eb", "#e8590c", "#2b8a3e", "#9c36b5", "#0b7285", "#d6336c"]
 INDEX_FIELDS = [
     "recipe", "benchmark_profile", "benchmark_tool", "engine", "model", "source",
-    "git_commit", "recipe_hash",
+    "git_commit", "recipe_hash", "original_recipe",
     "tool_eval_run_id", "timestamp", "result_path",
 ]
 SUMMARY_FIELDS = [
     "recipe", "benchmark_profile", "benchmark_suite", "benchmark_tool", "engine",
-    "engine_version", "model", "source", "recipe_hash", "git_commit",
+    "engine_version", "model", "source", "recipe_hash", "git_commit", "original_recipe",
     "tool_eval_run_id", "timestamp", "tool_score", "deployability",
     "primary_metric", "primary_score", "evaluated_items", "gsm8k_accuracy",
     "mmlu_accuracy", "ifeval_prompt_accuracy", "ifeval_instruction_accuracy",
@@ -703,8 +703,9 @@ def throughput_table(rows: Sequence[dict[str, Any]]) -> str:
 
 def provenance_table(rows: Sequence[dict[str, Any]]) -> str:
     return table(
-        ["Recipe", "Benchmark", "Runtime", "Model", "Timestamp", "Run ID"],
-        [[html.escape(label(row)), html.escape(row["benchmark_tool"] or "—"),
+        ["Recipe", "Original recipe", "Benchmark", "Runtime", "Model", "Timestamp", "Run ID"],
+        [[html.escape(label(row)), html.escape(row.get("original_recipe") or "—"),
+          html.escape(row["benchmark_tool"] or "—"),
           html.escape(row["engine_version"] or "—"),
           html.escape(row["model"]), html.escape(row["timestamp"]),
           html.escape(row["tool_eval_run_id"])] for row in rows],

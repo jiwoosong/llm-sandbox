@@ -16,7 +16,7 @@ NAME=qwen4-35b-a3b-basalt-lab
 ./lab down "$NAME"
 ```
 
-`build`는 엔진과 의존성만 설치한다. `up`은 호스트 Hugging Face 캐시에서 팩을 준비하고 매번 해시를 확인한다. GPU 컨테이너에는 확인한 파일 하나만 읽기 전용으로 전달한다. `down` 후에도 팩은 남고 `/tmp`의 로그와 런타임 캐시는 사라진다.
+`build`는 엔진과 의존성만 설치한다. `up`은 호스트 Hugging Face 캐시에 고정한 리비전의 팩이 없을 때만 다운로드 컨테이너를 실행한다. 시작할 때마다 SHA-256을 확인한다. GPU 컨테이너에는 확인한 파일 하나만 읽기 전용으로 전달한다. `down` 후에도 팩은 남고 `/tmp`의 로그와 런타임 캐시는 사라진다.
 
 호스트 API는 `127.0.0.1:8013/v1`, NVIDIA Sync에서는 `127.0.0.1:8006/v1`이다. API 키가 없으므로 신뢰하는 클라이언트만 `llm-sandbox` 네트워크에 연결한다. [관리 화면과 제어 API](https://github.com/jesdga95/basalt/blob/v0.11.0/docs/running.md#the-page-on-its-own-port---web-port)는 컨테이너 내부 `127.0.0.1:8081`에 둔다. 모델 목록에 이름이 있어도 `status.value`가 `loaded`가 될 때까지 기다린다.
 

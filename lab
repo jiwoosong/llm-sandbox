@@ -16,7 +16,7 @@ Local LLM Recipe Sandbox
 
 Usage:
   ./lab guide [recipe]     recipe별 실행 순서 (기본: Qwen4 RTX 3090)
-  ./lab list
+  ./lab list [--source]
   ./lab show <recipe>
   ./lab connect <client-container>
   ./lab build <recipe>
@@ -161,7 +161,7 @@ _lab_recipe_names() {
     [[ -d "$RECIPES_DIR" ]] || return 0
     for path in "$RECIPES_DIR"/*; do
         [[ -d "$path" && -f "$path/recipe.sh" ]] || continue
-        basename -- "$path"
+        printf '%s\n' "${path##*/}"
     done | LC_ALL=C sort
 }
 
@@ -183,36 +183,52 @@ _lab_probe_loaded_recipe() {
     [[ "$response" == *"$needle"* ]]
 }
 
-_lab_recipe_is_running() {
-    local recipe=$1
-    (
-        _lab_load_recipe "$recipe"
-        _lab_probe_loaded_recipe
-    )
+# Command substitution isolates each recipe. A status hook may exit or change metadata.
+_lab_status_line() {
+    set -e
+    _lab_load_recipe "$1"
+    local state=stopped
+    if ( _lab_probe_loaded_recipe ); then
+        state=running
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$ENGINE" "$SOURCE" "$BASE_URL" "$state"
 }
 
-_lab_metadata_line() {
-    local recipe=$1
-    (
-        _lab_load_recipe "$recipe"
-        printf '%s\t%s\t%s\t%s\n' "$ENGINE" "$SOURCE" "$BASE_URL" "$MODEL"
-    )
+_lab_list_sources() {
+    local recipe metadata source state index
+    local recipe_width=6 source_width=6
+    local -a recipes sources states
+    mapfile -t recipes < <(_lab_recipe_names)
+    for recipe in "${recipes[@]}"; do
+        metadata=$(_lab_status_line "$recipe")
+        IFS=$'\t' read -r _ source _ state <<<"$metadata"
+        sources+=("$source")
+        states+=("$state")
+        (( ${#recipe} <= recipe_width )) || recipe_width=${#recipe}
+        (( ${#source} <= source_width )) || source_width=${#source}
+    done
+    printf '%-*s  %-*s  %s\n' "$recipe_width" RECIPE "$source_width" SOURCE STATUS
+    for index in "${!recipes[@]}"; do
+        printf '%-*s  %-*s  %s\n' \
+            "$recipe_width" "${recipes[index]}" "$source_width" "${sources[index]}" "${states[index]}"
+    done
+    if (( ${#recipes[@]} == 0 )); then
+        printf '%s\n' '(no recipes found)'
+    fi
 }
 
 _lab_list() {
     local only_running=${1:-0}
-    local recipe metadata engine source base_url model state found=0 running=0 stopped=0
+    local recipe metadata engine state found=0 running=0 stopped=0
     printf '%-9s %-14s %s\n' STATUS ENGINE RECIPE
     while IFS= read -r recipe; do
         [[ -n "$recipe" ]] || continue
         found=1
-        metadata=$(_lab_metadata_line "$recipe")
-        IFS=$'\t' read -r engine source base_url model <<<"$metadata"
-        if _lab_recipe_is_running "$recipe"; then
-            state=running
+        metadata=$(_lab_status_line "$recipe")
+        IFS=$'\t' read -r engine _ _ state <<<"$metadata"
+        if [[ "$state" == running ]]; then
             running=$((running + 1))
         else
-            state=stopped
             stopped=$((stopped + 1))
             (( only_running == 0 )) || continue
         fi
@@ -263,7 +279,7 @@ _lab_show() {
         printf 'Identity:     %s@%s\n' "$NAME" "${hash:0:12}"
         printf 'Recipe hash:  %s\n' "$hash"
         printf 'Engine:       %s\n' "$ENGINE"
-        printf 'Source:       %s\n' "$SOURCE"
+        printf 'Recipe source: %s\n' "$SOURCE"
         if [[ -n "$SOURCE_URL" ]]; then
             printf 'Source URL:    %s\n' "$SOURCE_URL"
         fi
@@ -349,10 +365,10 @@ _lab_run_action() {
 
 _lab_status_one() {
     local recipe=$1
-    local metadata engine source base_url model
-    metadata=$(_lab_metadata_line "$recipe")
-    IFS=$'\t' read -r engine source base_url model <<<"$metadata"
-    if _lab_recipe_is_running "$recipe"; then
+    local metadata base_url state
+    metadata=$(_lab_status_line "$recipe")
+    IFS=$'\t' read -r _ _ base_url state <<<"$metadata"
+    if [[ "$state" == running ]]; then
         printf '%s: running (%s)\n' "$recipe" "$base_url"
     else
         printf '%s: stopped or endpoint not ready (%s)\n' "$recipe" "$base_url" >&2
@@ -553,8 +569,12 @@ main() {
             recipe_guide
             ;;
         list)
-            _lab_expect_args 1 "$#"
-            _lab_list
+            if (( $# == 2 )) && [[ "$2" == --source ]]; then
+                _lab_list_sources
+            else
+                _lab_expect_args 1 "$#"
+                _lab_list
+            fi
             ;;
         show)
             _lab_expect_args 2 "$#"

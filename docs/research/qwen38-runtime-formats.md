@@ -3,32 +3,50 @@ type: Research Note
 title: Qwen3.8 Runtime and Model Formats
 description: Bundled Qwen3.8 recipes의 checkpoint 형식, runtime 조건, cache 구조.
 tags: [research, qwen3.8, serving, model-format, runtime]
-timestamp: 2026-08-26
+timestamp: 2026-11-12
 ---
 
 # Qwen3.8 Runtime and Model Formats
 
 ## Scope
 
-- 확인일: 2026-08-26
+- 최신 검토: 2026-11-12. 현재 목록 13종과 이전 Qwen 조사 기록을 구분. 변경하지 않은 baseline의 검증 시점은 개별 section 기준
 - Configured: 현재 recipe와 Dockerfile에 고정된 값
 - Upstream: 공식 문서 또는 model card가 명시한 사실
 - Runtime benchmark가 없는 항목: 호환 가능성으로 단정하지 않고 재검증 대상으로 유지
-- Image는 digest로 고정되어 있으나 engine semver는 별도 기록되지 않음
+- 최신 선택·측정 조건·적용 순서: [11/12 single-Spark snapshot](../dgx-spark/single-spark-2026-11-12.md)
 
 ## Current Recipe Matrix
 
 | Recipe | Checkpoint / format | Runtime profile | Persistent model cache |
 |---|---|---|---|
-| `qwen38-27b-llamacpp-q4km` | `ggml-org/Qwen3.8-27B-GGUF@0669b986…`, GGUF Q4_K_M | llama.cpp, 65,536 ctx, Q8 K/V cache, text-only | `llama-cpp-cache` volume |
-| `qwen38-27b-vllm-fp8` | `Qwen/Qwen3.8-27B-FP8@017b9c7a…`, blockwise FP8 | vLLM, 262,144 ctx, FP8 KV, MTP 3 | Host `HF_HOME` bind |
-| `qwen38-27b-vllm-nvfp4` | `unsloth/Qwen3.8-27B-NVFP4@7d6f8d4d…`, mixed NVFP4 | Custom GB10 vLLM image, FP8 KV, MTP 3 | Host `HF_HOME` bind |
-| `qwen38-27b-sglang-fp8` | `Qwen/Qwen3.8-27B-FP8@017b9c7a…`, blockwise FP8 | SGLang, FP8 KV, EAGLE/MTP | Host `HF_HOME` bind |
-| `qwen38-27b-sglang-nvfp4` | `RadixArk/Qwen3.8-27B-NVFP4@319f741c…`, ModelOpt NVFP4 | SGLang, FP8 KV, EAGLE/MTP | Host `HF_HOME` bind |
-| `qwen38-27b-sglang-nvfp4-dspark` | `RadixArk/Qwen3.8-27B-NVFP4@319f741c…` + DSpark draft `@85ef153b…` | SGLang, FP8 KV, external DSpark block 7; experimental | Host `HF_HOME` bind |
+| `qwen38-flash-next-125b-a6b-vllm-salient` | NVIDIA NVFP4 `@fc694b54…`, upstream mixed precision | Salient 10/22 vLLM 0.32.1rc1.dev197, target FP8 KV, MTP BF16 KV, adaptive MTP, 262K | Host HF hub + PLE/compile volumes |
+| `qwen38-flash-next-125b-a6b-vllm-blazux` | RadixArk Flash Next `@7b719225…`, 별도 FP8 hybrid snapshot | Blazux vLLM 0.31, BF16 KV, MTP2, 262K | Host `HF_HOME` + 기존 hybrid volume |
+| `qwen38-flash-next-125b-a6b-vllm-eugr-fp4-local` | NVIDIA FP4-Local `@b9ce18a6…`, QAD + compressed scales | eugr 11/02 B12X, allocator cap, FP8 KV, MTP4, 262K | Host `HF_HOME` + 기존 B12X/compile volumes |
+| `qwen38-flash-next-125b-a6b-vllm-blazux-mtp-fast` | NVIDIA NVFP4 `@fc694b54…`, 별도 FP8 hybrid snapshot | vLLM 0.33, MTP3 NVFP4 head, FP8 KV 13GiB, BF16 SSM, 500K YaRN | HF hub + 새 NVIDIA hybrid volume |
+| `qwen38-27b-vllm-yuanlin2004-chisel` | Unsloth target `@f0b7c9e7…` + Chisel draft `@57697fc0…` | vLLM 0.31.1rc1 + Chisel replay8, DFlash10, 영어 draft vocab, text-only | Host HF + 독립 kernel volumes |
+| `glm53-flash-320b-a18b-vllm-gitcommit90` | turboderp EXL3 `@51058cd5…` + incoai DFlash2 `@6cc6c481…` | General23, K5, FP8 KV, 262K/C4 | HF hub + 독립 kernel volumes |
+| `nemotron35-bolt-74b-a9b-tensorfold-miaai` | NVIDIA mixed 24GB `@a326822a…` + LiLiCorr `@4c6a5613…` | Source-built TensorFold1.1.6/libbolt, BF16 KV, 262K/C16 | HF hub + 독립 CUDA cache |
+| `qwen38-27b-sglang-lab-dflash2` | RadixArk target `@554ebba9…` + maurienne-ai NVFP4 drafter `@bd7a9342…` | Official SGLang v0.5.21에 로컬 설정, BF16 KV/SSM, draft16 | Host `HF_HOME` + 기존 tactic volume |
+| `qwen38-27b-vllm-drowzeys` | `unsloth/Qwen3.8-27B-NVFP4@7d6f8d4d…`, mixed NVFP4 | drowzeys GB10 vLLM image, FP8 KV, MTP3 | Host `HF_HOME` bind |
+| `qwen38-27b-llamacpp-lab-q4km` | `ggml-org/Qwen3.8-27B-GGUF@0669b986…`, GGUF Q4_K_M | llama.cpp, 65,536 ctx, Q8 K/V, text-only | `llama-cpp-cache` volume |
+| `qwen36-35b-a3b-vllm-nnntrance` | `unsloth/Qwen3.6-35B-A3B-NVFP4-Fast@24ccf90e…` | NNNtrance runbook, FP8 KV, MTP, 262K | Host HF/runtime cache bind |
+| `deepseek-v4-flash-0731-284b-a13b-vllm-miaai-reap216` | `0xSero/deepseek-v4-flash-0731-spark@22f28d32…`, REAP216, EXL3 K3 | MiaAI, DSpark K5, 384K, C1 | Host HF + 기존 models/runtime volumes |
+| `gpt-oss-20b-llamacpp-lab-mxfp4` | `ggml-org/gpt-oss-20b-GGUF@ef9b12f2…`, MXFP4 | llama.cpp, 32K, C1, Harmony | `llm-sandbox-gpt-oss-20b` volume |
 
-- Bundled image: `linux/arm64`, GPU-enabled, digest-pinned
+- Bundled base image: `linux/arm64`, GPU-enabled, digest-pinned. Bolt·Blazux는 pinned source build도 필요하며 compiler/package resolver의 완전 재현까지 보장하지 않음
 - Host port publish: loopback only
+- 11/12 추가·갱신 runtime: 이 host의 build·GPU boot·품질·속도 검증 대기
+- 이전 FP8·DSpark·draft8·Flash Next SGLang·GPT-OSS 120B·Qwen3.5 122B recipe는 운영 목록에서 제거. 아래 dated finding과 과거 benchmark는 당시 구성으로 보존
+- 이름 변경과 cache 이름은 별개. Volume 이름은 기존 값을 유지하며 현재 `recipe.sh`에서 확인
+
+## Recipe Provenance
+
+- `SOURCE`는 recipe 작성 주체, `SOURCE_URL`은 원본 recipe·guide. Runtime image와 weight 배포자는 별도 표시
+- Salient·Blazux·eugr는 서로 다른 runtime·patch·weight 조합. Salient와 eugr 모두 NVIDIA weight를 사용하지만 checkpoint repository·loader가 다름
+- Qwen 35B의 recipe 작성자는 NNNtrance, weight는 Unsloth. 공식 weight/image만으로 recipe를 official로 분류하지 않음
+- 27B DFlash2는 공식 image·cookbook·community 설정을 조합한 local recipe. `official`은 실제 upstream-published recipe에만 사용
+- `lab show <recipe>`에서 원본 URL·runtime image·model revision 확인. 이름이 바뀌어도 기존 hash·native run은 원래 구성의 기록
 
 ## Reusable Findings
 
@@ -38,6 +56,7 @@ timestamp: 2026-08-26
 - RadixArk NVFP4: ModelOpt mixed W4A4, SGLang runtime 지원 명시
 - Unsloth NVFP4: FP8 `lm_head` 조건 때문에 vLLM용 artifact로 안내
 - 같은 `NVFP4` label이어도 checkpoint를 engine 사이에서 임의 교체하지 않음
+- NVIDIA FP4-Local의 lossless compressed scale은 지정 B12X loader 필요. 기존 RadixArk hybrid converter·stock vLLM과 호환을 가정하지 않음
 - GGUF Q4_K_M: 별도 format과 quantization; FP8/NVFP4 checkpoint와 같은 weight 형식이 아님
 
 ### Weight format and runtime cache precision are separate
@@ -83,11 +102,11 @@ timestamp: 2026-08-26
 - 최초 실행: 지정 path로 download; 이후 container 재생성: 같은 file 재사용
 - Image update 시 model download와 router argument 동작 재검증
 
-## Current SGLang DGX Spark Pins
+## 2026-09-01 SGLang Baseline Pins
 
-- 확인일: 2026-08-26
+- 확인일: 2026-09-01
 - Image: cookbook tag `dev-qwen38-27b-dflash2`의 ARM64 manifest `088ce12e…`
-- Image build: SGLang `5f55db35…`, CUDA 13.0.3, FlashInfer 0.6.17
+- Cookbook source pin: SGLang `1cf2b8c5…`; image build는 `5f55db35…`, CUDA 13.0.3, FlashInfer 0.6.17
 - Static pool: `--mem-fraction-static 0.80`
 - Prefill chunk: `--chunked-prefill-size 2048`
 - Prefill CUDA graph: current cookbook 동작 사용; disable flag 없음
@@ -134,25 +153,39 @@ Multi-node SGLang + DSpark:
 - Precision 축소만으로는 실제 kernel 효율을 설명할 수 없음. NVFP4 no-spec은 bandwidth-only ceiling보다 낮았음
 - SGLang + DSpark가 single-Spark C1 최고였지만 checkpoint, engine, image, compiler, speculation이 함께 바뀐 비교
 - SGLang C8 TTFT 급증은 `--cuda-graph-max-bs 4` 경계와 일치하지만 원인으로 분리 검증되지는 않음
-- Reply 3의 DFlash2 C1 `56.6 tok/s`는 C1용 tuned result. C4 TTFT `3.938s`, C8 `10.598s`이며 exact recipe가 없어 현재 default 근거로 사용하지 않음
+- DFlash2 공개 수치는 prompt와 concurrency에 따라 편차가 큼. 고정 길이 C1, code prompt, prose prompt를 같은 `generation t/s`로 합치지 않음
 
-현재 MTP와 DSpark recipe는 speculative 경로와 운영 목적이 다르다.
+당시 MTP·DSpark·DFlash2 recipe는 speculative 경로와 운영 목적이 달랐음. 아래 세 구성은 현재 목록에서 제거했으며 역사적 비교로 보존.
 
-| 항목 | Current MTP recipe | Current DSpark experimental recipe |
-|---|---|---|
-| Speculation | In-checkpoint EAGLE/MTP + ReplaySSM | External `RadixArk/Qwen3.8-27B-DSpark`, block 7 |
-| Image | Pinned `088ce12e…` | Pinned `088ce12e…` |
-| Memory fraction | `0.80` | `0.80` |
-| CUDA graph / compile | Cookbook prefill graph + ReplaySSM | Graph max BS 4, Torch compile max BS 4 |
-| Decode scheduler | 기본 | Continuous decode steps 2 |
+| 항목 | 당시 MTP baseline | DSpark experimental | DFlash2 experimental |
+|---|---|---|---|
+| Speculation | In-checkpoint EAGLE/MTP + ReplaySSM | External DSpark, block 7 | External DFlash2, block 8 |
+| Target | `RadixArk/Qwen3.8-27B-NVFP4@319f741c…` | Same target | Same target |
+| Image | Pinned `088ce12e…` | Pinned `088ce12e…` | Pinned `088ce12e…` |
+| SSM state | float32 | bfloat16 | float32 |
+| Intended use | 현재 local 기준점 | forum DSpark 재현 | C1·coding speed challenger |
 
 - 기존 recipe를 같은 configuration으로 간주하지 않음
-- DSpark는 `qwen38-27b-sglang-nvfp4-dspark`로 별도 추가; DFlash2는 아직 후보
+- DFlash2 recipe는 local quality 기준점과 target revision·FP8 KV·float32 SSM·C4를 맞춰 speculative path의 효과를 비교하도록 구성
+- Cookbook의 DGX Spark DFlash2 검증은 boot-and-serve 수준. 이 저장소의 속도·품질 검증을 대체하지 않음
+- Community 고속 결과는 bfloat16 SSM, 낮은 memory fraction, autotune/CUDA graph patch를 함께 바꾸므로 현재 recipe에 일괄 반영하지 않음
 - DSpark recipe는 forum의 compile/decode 설정을 보존하되, memory·prefill·image는 현재 cookbook의 DGX Spark 기준으로 갱신
 - [SGLang #35150](https://github.com/sgl-project/sglang/issues/35150)의 GDN state-drift 보고가 열려 있으므로 production/default로 승격하지 않음
-- Local build, boot, tool quality, long-context, C1/C4 재검증 전까지 experimental 상태 유지
+- DFlash2도 local build, boot, tool quality, long-context, C1/C4, speculation acceptance 재검증 전까지 experimental 상태 유지
 
 ## Revalidation Triggers
+
+### 2026-09-07 pinned overlay notes
+
+- 당시 구현 기록. Draft16 overlay는 10/18 공식 이미지 전환으로 제거; Flash Next legacy recipe는 목록에서 제거
+- 세부 선택: [단일 Spark speculation snapshot](../dgx-spark/qwen38-speculation-2026-09-07.md).
+- Draft16 image: `3c0abdf4…` base + `pangoleen@2c7c3821…`의 6 runtime files / 2 tests. Source archive SHA256를 Dockerfile에서 확인 후 적용. 기존 cookbook image와 별개.
+- 해당 image의 alias resolver는 draft revision 없이 config를 읽는 경로가 있음. `up`에서 pinned snapshots 완료 후 exact local path를 전달하여 shared HF refs 변경 없이 offline 시작.
+- Tactic cache는 runtime 성능에 영향을 줌. 같은 recipe hash라도 autotune 결과가 달라질 수 있으므로 boot/cache 조건을 함께 비교.
+- Flash Next QSA는 `hashd1ve@4f425ca5…`의 merged KDA package 사용. 기존 PLE/fallback pin은 유지. KDA의 BF16/shape 계약 밖은 기존 fallback.
+- Draft16 후보의 BF16 SSM과 Flash Next BF16 KV를 혼동하지 않음. 서로 다른 모델·커널의 제약.
+
+### When to revalidate
 
 - Model revision, quantization artifact, image digest 변경
 - Runtime model support matrix, parser, speculative decoding 변경
@@ -172,3 +205,5 @@ Multi-node SGLang + DSpark:
 9. [Qwen3.8 cross-stack DGX Spark study](https://forums.developer.nvidia.com/t/comprehensive-qwen3-8-27b-study-on-dgx-sparks-quantization-speculative-decoding-and-tp-dp-scaling/381102)
 10. [Qwen3.8 SGLang + DSpark forum recipe](https://forums.developer.nvidia.com/t/qwen3-8-27b-at-34-38-tok-s-on-dgx-spark-open-source-one-command-setup-sglang-nvfp4-dspark/380257)
 11. [SGLang Qwen3.8 DSpark GDN state-drift issue](https://github.com/sgl-project/sglang/issues/35150)
+12. [SGLang Qwen3.8 cookbook config source](https://github.com/sgl-project/sglang/blob/main/docs/src/snippets/configs/Qwen/qwen3.8-27b.jsx)
+13. [DGX Spark DFlash2 verification contribution](https://github.com/sgl-project/sglang/issues/35860)

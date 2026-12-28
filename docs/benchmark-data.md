@@ -77,6 +77,9 @@ timestamp: 2026-08-25
 - SQLite schema: 직접 읽지 않음
 - Raw run directory 삭제 후 `./lab report`: 해당 run은 CSV·HTML에서 제외
 - `index.jsonl`의 끊어진 catalog 행: 유지하되 report가 skip
+- Recipe ID 변경: catalog의 `recipe`는 새 ID, `original_recipe`는 이전 ID. 기존 content hash·run ID·result path·raw artifact는 유지
+- 이름 변경 전후는 hash가 다른 configuration. 과거 결과를 새 recipe 설정에서 측정한 값으로 합치지 않음
+- Recipe 코드 제거는 결과 삭제가 아님. Native artifact가 남은 retired recipe 결과는 계속 비교 가능
 
 ## Visual Comparison Contract
 
@@ -93,6 +96,7 @@ timestamp: 2026-08-25
 
 - Speed profile: `tool-eval-bench --perf-only`가 `llama-benchy 0.4.0`을 호출
 - Tokenizer: `MODEL=org/model`이면 자동 전달; alias·GGUF 표기 등은 recipe의 `BENCH_TOKENIZER` 사용
+- Pinned revision cache에 `refs/main`이 없으면 `lab`이 기존 snapshot의 `tokenizer.json`을 직접 전달
 - 공통 request: streaming usage를 기준으로 집계하며 `return_token_ids=false` 적용
 - 이유: SGLang은 streaming chat과 `return_token_ids=true` 조합을 거부함
 - 실패-only native report: catalog에 추가하지 않고 report에서도 제외

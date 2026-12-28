@@ -112,10 +112,12 @@ NAME="your-recipe"
 ./lab show "$NAME"
 ```
 
-- `status`: 실행 중인 recipe만 간결하게 표시하고 중지/준비되지 않은 recipe 수를 요약
-- `status --all` 또는 `list`: 전체 recipe를 `STATUS / ENGINE / RECIPE` 표로 표시. 긴 recipe ID는 마지막 열에 생략 없이 유지
-- `show`: model, engine, Host/Docker endpoint, recipe hash, 구성 파일 확인
-- 전체 source revision·model 경로는 `show <recipe>`에서 확인. `running`은 API 준비 상태이며 절전 모델의 VRAM 상주 여부를 뜻하지 않음
+- `list`는 상태·엔진·이름, `list --source`는 이름·출처·상태를 표시한다. `status`는 실행 중인 모델만, `status --all`은 모두 표시한다.
+- `show`: recipe 원본 URL, runtime image, model/revision, Host/Docker endpoint, hash 확인
+
+- 단일 DGX Spark 추천·설정·교체 순서: [최신 recipe 비교](docs/dgx-spark/index.md)
+- Flash Next Salient: `qwen38-flash-next-125b-a6b-vllm-salient`; 첫 실행에 별도 NVIDIA weight 약 135GB 필요
+- 11/12 추가: Blazux MTP-fast, Qwen 27B Chisel, GLM 320B EXL3, Nemotron Bolt TensorFold. [선정 근거와 포트·검증 상태](docs/dgx-spark/single-spark-2026-11-12.md)를 확인하고 한 모델씩 실행
 
 ### 2. Build와 실행
 
@@ -134,20 +136,37 @@ docker logs -f "$NAME"
 - 모델 loading 중: `status` 실패 가능; log 확인 후 재실행
 - `docker logs`의 `Ctrl-C`: log follow만 종료, container는 계속 실행
 
-### API, Open WebUI, report 열기
+### API와 Open WebUI
 
 | 사용하는 위치 | 주소 |
 |---|---|
 | 같은 host의 terminal·API client | `./lab up`의 `Host API` |
-| Open WebUI 같은 Docker client | `Docker API` |
+| Open WebUI 같은 Docker client | `./lab up`의 `Docker API` |
 | 다른 PC의 VS Code·browser | Host/Open WebUI/report port를 forward |
+
+```bash
+# Open WebUI처럼 이미 실행 중인 Docker client를 한 번 연결
+./lab connect open-webui
+
+# Open WebUI에 등록할 Docker URL과 served model 확인
+./lab show "$NAME"
+```
+
+- Open WebUI: `Admin Settings → Connections → OpenAI API 연결 관리`의 `+`에서 `Docker URL` 등록·활성화·저장
+- API key가 없는 local endpoint: 비워 두거나 UI가 요구하면 `EMPTY`
+- 저장 후 model 목록 새로고침
+- Bundled Docker recipe에는 `host.docker.internal:<Host API port>`를 사용하지 않음. Host port가 loopback에만 열려 있기 때문
+- Open WebUI container가 update/reinstall로 재생성되면 `./lab connect open-webui` 재실행
+- 실패하던 이전 connection은 disable 또는 삭제
+
+### Report 열기
 
 ```bash
 python3 -m http.server 8765 --bind 127.0.0.1 --directory results
 ```
 
 - Report: `http://127.0.0.1:8765/report.html`
-- Local workstation·Remote SSH·Open WebUI 전체 절차: [모델 API, Open WebUI, report 열기](docs/access.md)
+- Local workstation·Remote SSH·Open WebUI 전체 절차: [API, Open WebUI, report](docs/access.md)
 
 ### 3. Benchmark와 report
 
@@ -233,21 +252,37 @@ du -sh -- "$HF_CACHE_DIR" results/raw 2>/dev/null
 
 ### Hugging Face weight 삭제
 
-- 대상: vLLM/SGLang recipe의 host bind cache
-- 주의: 같은 model cache를 여러 recipe나 다른 project가 공유 가능
-- 순서: 관련 recipe `down` → cache 조회 → 선택한 model만 dry-run → 삭제
+- 기본 위치: `~/.cache/huggingface/hub`. 다른 경로는 `HF_CACHE_DIR` 수정
+- 삭제 전: 해당 model을 쓰는 모든 recipe 종료 (`./lab down <recipe>`)
 
 ```bash
-./lab down "$NAME"
+HF_CACHE_DIR="${HF_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}"
+uvx --from huggingface_hub hf cache ls --cache-dir "$HF_CACHE_DIR"
 
-HF_REPO="model/ORG/MODEL"
-uvx --from huggingface_hub hf cache ls
-uvx --from huggingface_hub hf cache rm "$HF_REPO" --dry-run
-uvx --from huggingface_hub hf cache rm "$HF_REPO"
+# 목록에서 삭제할 model 선택 (recipe 이름이 아닌 Hugging Face ID)
+MODEL_ID="ORG/MODEL"
+uvx --from huggingface_hub hf cache rm "model/$MODEL_ID" --cache-dir "$HF_CACHE_DIR" --dry-run
+uvx --from huggingface_hub hf cache rm "model/$MODEL_ID" --cache-dir "$HF_CACHE_DIR"
 ```
 
-- Custom `HF_HOME`: `.env`를 load한 shell에서 실행
-- 전체 Hugging Face cache directory 직접 삭제: 권장하지 않음
+- 삭제 후 재사용: weight 재다운로드 필요. Image·별도 PLE·hybrid volume은 유지
+- Runtime cache volume도 `down` 후 유지. 실제 이름은 `recipe.sh`에서 확인하고 아래 절차로 선택 정리
+- 공유 원본 주의: Blazux hybrid는 RadixArk 원본 cache도 필요. `dry-run`은 다른 recipe의 의존성까지 검사하지 않음
+- 전체 cache 삭제·일괄 `hf cache prune` 지양: recipe가 사용하는 고정 revision도 삭제될 수 있음
+
+#### `Permission denied`가 나올 때
+
+- Docker가 만든 `root` 소유 파일일 수 있음. `Saved` 문구가 출력되어도 삭제 성공으로 간주하지 않음
+- 위에서 선택한 **model 폴더만** 소유권 변경 후 재시도. `sudo uvx`나 전체 cache 권한 변경 불필요
+
+```bash
+MODEL_DIR="$HF_CACHE_DIR/models--${MODEL_ID//\//--}"
+ls -ld -- "$MODEL_DIR"                  # 소유자·대상 확인
+sudo chown -hR "$(id -u):$(id -g)" -- "$MODEL_DIR"
+uvx --from huggingface_hub hf cache rm "model/$MODEL_ID" --cache-dir "$HF_CACHE_DIR"
+
+du -sh -- "$MODEL_DIR"                  # 'No such file or directory'면 삭제 완료
+```
 
 ### Docker named volume 삭제
 
@@ -293,8 +328,11 @@ docker builder prune --filter 'until=168h'
 ## Recipe 추가
 
 - 시작점: 가장 가까운 starter 복사
-- 이름: model family/version과 parameter 규모 포함. MoE는 total/active 규모도 포함 권장
-- 예: `qwen38-27b-sglang-nvfp4`, `qwen36-35b-a3b-vllm-nvfp4-mtp`, `qwen35-122b-a10b-vllm-int4fp8-dflash`
+- 이름: `모델·규모-엔진-레시피출처[-변형]`; MoE는 total/active 규모 포함
+- 예: `qwen38-flash-next-125b-a6b-vllm-salient`, `qwen38-27b-sglang-lab-dflash2`
+- `community/<작성자>`: 외부 recipe 기반, `local/<참고대상>`: 이 저장소에서 조합한 설정
+- `official/<upstream>`: upstream이 배포한 recipe에만 사용. 공식 weight·image 사용 여부와 구분
+- UltraFast 등 빌드 이름: 해당 구성을 실제 채택한 경우에만 표시
 
 ```bash
 cp -r templates/docker recipes/my-recipe
@@ -308,7 +346,8 @@ cp -r templates/docker recipes/my-recipe
 | Shell/source | `recipe.sh`, `serve.sh` |
 
 - 필수 contract: `NAME`, `MODEL`, `ENGINE`, `BASE_URL`, `build()`, `up()`, `down()`
-- 권장 metadata: `SERVED_MODEL`, `SOURCE`; Docker client 주소가 있으면 `CONTAINER_BASE_URL`
+- 권장 metadata: `SERVED_MODEL`, `SOURCE`; 원본 recipe/가이드는 `SOURCE_URL`
+- Docker client 주소가 있으면 `CONTAINER_BASE_URL`
 - Benchmark override: `BENCH_BACKEND`, `BENCH_TOKENIZER`
 
 ```bash
@@ -318,7 +357,8 @@ ENGINE="engine-name"
 BASE_URL="http://127.0.0.1:8000/v1"
 
 SERVED_MODEL="served-name"   # 권장
-SOURCE="official"            # 권장
+SOURCE="local/your-source"    # 레시피 작성 주체
+SOURCE_URL="https://upstream.example/guide"  # 참고한 recipe 또는 guide
 CONTAINER_BASE_URL="http://$NAME:8000/v1"  # 선택
 BENCH_TOKENIZER="org/model"  # MODEL이 단순 Hugging Face ID가 아닐 때만
 
@@ -331,6 +371,7 @@ down()  { ...; }
 - 실제 작업: lifecycle 함수 안에 작성
 - Engine별 argument, image tag, build flag: recipe 내부에 보관
 - Docker: upstream `docker build/run/rm` 또는 Docker Compose 사용
+- Docker client URL 제공 시: serving container를 `llm-sandbox` network에 연결
 - SparkRun: 기존 YAML과 `sparkrun run/stop` 사용
 - Shell/source: upstream build와 실행 script 사용
 - `status()`: 선택 사항
@@ -362,6 +403,7 @@ results/report-{capabilities,speed,runs}.html  상세 표·static SVG
 - Speed 대표값: 같은 hash/profile 반복 run의 중앙값
 - 빈 칸: 해당 profile 미측정
 - Raw run 폴더 삭제 후 `./lab report`: 비교표에서도 해당 run 제거
+- Recipe 이름 변경 시: 이전 이름은 catalog의 `original_recipe`로 보존; 기존 hash·raw 결과는 유지
 - Metric 정의와 해석: [Benchmark Data](docs/benchmark-data.md)
 
 ## 구조

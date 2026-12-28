@@ -3,7 +3,7 @@ type: Architecture Decision
 title: Local LLM Recipe Sandbox Architecture
 description: Recipe lifecycle, ownership boundaries, and configuration identity.
 tags: [architecture, recipe, lifecycle]
-timestamp: 2026-08-23
+timestamp: 2026-09-01
 ---
 
 # Architecture
@@ -21,7 +21,7 @@ timestamp: 2026-08-23
 | 대상 | Owner |
 |---|---|
 | Model, image, engine flags, ports, mounts, patches | `recipes/<name>/` |
-| Discovery, validation, readiness, lifecycle dispatch | `lab` |
+| Discovery, validation, readiness, lifecycle dispatch, explicit client network attachment | `lab` |
 | Recipe content identity와 run 연결 | `lab`, `results/index.jsonl` |
 | Benchmark execution, native history, database | `tool-eval-bench` |
 | Summary/throughput CSV와 static HTML | `scripts/report.py` |
@@ -36,7 +36,9 @@ timestamp: 2026-08-23
 - Generated report는 재생성 가능; native benchmark artifact와 catalog는 원본 기록으로 취급
 - Report 생성은 run-local Markdown/JSON artifact만 사용하고 upstream database를 읽지 않음
 - `BASE_URL`은 host-side lifecycle과 benchmark 주소
-- Docker client 주소가 필요하면 recipe가 optional `CONTAINER_BASE_URL`을 제공하고 `lab`은 표시만 수행
+- Docker client 주소는 recipe의 optional `CONTAINER_BASE_URL`로 제공
+- `lab connect <container>`는 기존 client container를 공용 `llm-sandbox` network에 idempotent하게 연결
+- `up`은 UI container를 자동 탐색하거나 변경하지 않으며 `lab`은 proxy·service registry를 제공하지 않음
 
 ## Change Rule
 

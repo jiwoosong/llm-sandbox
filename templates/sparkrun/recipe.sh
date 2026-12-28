@@ -5,7 +5,8 @@ MODEL="Qwen/Qwen3-1.7B"
 SERVED_MODEL="qwen3-1.7b"
 ENGINE="sglang"
 BASE_URL="http://127.0.0.1:8000/v1"
-SOURCE="sparkrun"
+SOURCE="local/lab"
+SOURCE_URL=""
 
 build() {
     :

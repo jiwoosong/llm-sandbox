@@ -5,7 +5,8 @@ MODEL="org/model"
 SERVED_MODEL="model"
 ENGINE="custom"
 BASE_URL="http://127.0.0.1:8000/v1"
-SOURCE="source"
+SOURCE="local/lab"
+SOURCE_URL=""
 
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/llm-sandbox/$NAME"
 

@@ -15,7 +15,7 @@ as_of: 2026-08-30
 - Checkpoint: `RadixArk/Qwen3.8-Flash-Next-NVFP4` revision `7b719225`
 - Runtime: SGLang `qwen38flashnext` ARM64 image manifest `14ed5825`
 - Shape: 125B / 6B-active body, 51B PLE table, 4B MTP layer; deployed total is about 180B
-- Mode: text-only, native 262,144 context, FP8 KV, NEXTN 3-step / 4 draft tokens
+- Mode: text-only, native 262,144 context, BF16 KV, NEXTN 3-step / 4 draft tokens
 
 The checkpoint is about 126 GiB before runtime memory. On GB10 unified memory,
 ordinary host offload does not create a separate memory pool. The recipe instead
@@ -31,11 +31,15 @@ locally generated SGLang files and a mutable image tag. The repository recipe:
 - pins the image manifest and model revision;
 - vendors the patch scripts and QSA kernel with their MIT/Apache-2.0 notices;
 - uses the corrected SM121 Triton varlen fallback published on 2026-08-29;
-- explicitly selects `fp8_e4m3` KV so a future image default cannot change it;
+- explicitly selects BF16 KV because the corrected SM121 QSA fallback does not support FP8 K/V;
 - retains the comment's 262K, prefill 1024, memory fraction 0.79, and NEXTN flags.
 
 The earlier patch that widened an SM120 TRT-LLM gate is excluded. It returned
 HTTP 200 while producing token-id-0 corruption at long context on SM121.
+The post's FP8-KV claim is not reproduced by the published corrected patch:
+local warmup failed with BF16 query versus FP8 key/value, matching open SGLang
+issue 36545. BF16 KV adds about 3.9 GiB at this recipe's allocated token count
+and still fits the observed memory headroom.
 
 ## Operation
 
@@ -47,6 +51,7 @@ docker logs -f qwen38-flash-next-125b-a6b-sglang-nvfp4-mtp
 ```
 
 - Fresh use needs roughly 135 GB for model cache plus 48 GB for the PLE backing file.
+- `up` validates the pinned Hugging Face snapshot with `snapshot_download()` and resumes missing shards before starting SGLang.
 - First model boot was reported around 9–10 minutes; no local runtime validation has been performed here.
 - `down` removes only the container. Model cache and `~/.cache/llm-sandbox/qwen38-flash-next-125b-a6b-sglang-nvfp4-mtp/ple` remain.
 - Override the PLE path with `QWEN38_FLASH_PLE_DIR`; override the host port with `LAB_PORT` for every related `lab` call.

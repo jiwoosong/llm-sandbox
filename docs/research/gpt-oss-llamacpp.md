@@ -14,6 +14,7 @@ timestamp: 2026-08-24
 - 목적: GPT-OSS 20B/120B를 llama.cpp로 가볍게 기동·응답·benchmark하는 baseline
 - 상태: image build 검증 완료; weight download, GPU boot, tool-eval 미실행
 - Production tuning, speculative decoding, multi-user serving은 별도 recipe 대상
+- 운영 목록 변경(2026-10-18): 20B는 `gpt-oss-20b-llamacpp-lab-mxfp4`로 변경, 120B recipe는 제거. 아래는 8/24의 두 baseline 비교 기록이며 기존 weight volume·benchmark는 보존
 
 ## Recipe Matrix
 

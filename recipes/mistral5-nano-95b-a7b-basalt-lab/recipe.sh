@@ -48,12 +48,15 @@ up() {
     mkdir -p -- "$hub_cache"
     hub_cache=$(realpath -- "$hub_cache")
     user="$(id -u):$(id -g)"
-    printf 'Preparing %s (~55.15 GiB) in the Hugging Face cache.\n' "$MODEL_FILE"
-    docker run --rm --name "$NAME-prepare" --label "io.llm-sandbox.owner=$NAME" \
-        --user "$user" -v "$hub_cache:/hf/hub" -e HF_HUB_CACHE=/hf/hub -e HF_TOKEN \
-        --entrypoint /opt/hf/bin/hf "$IMAGE" download "$MODEL_REPO" "$MODEL_FILE" \
-        --revision "$MODEL_REVISION" || return
-    pack=$(realpath -e -- "$hub_cache/models--${MODEL_REPO//\//--}/snapshots/$MODEL_REVISION/$MODEL_FILE") || return
+    pack="$hub_cache/models--${MODEL_REPO//\//--}/snapshots/$MODEL_REVISION/$MODEL_FILE"
+    if [[ ! -f "$pack" ]]; then
+        printf 'Preparing %s (~55.15 GiB) in the Hugging Face cache.\n' "$MODEL_FILE"
+        docker run --rm --name "$NAME-prepare" --label "io.llm-sandbox.owner=$NAME" \
+            --user "$user" -v "$hub_cache:/hf/hub" -e HF_HUB_CACHE=/hf/hub -e HF_TOKEN \
+            --entrypoint /opt/hf/bin/hf "$IMAGE" download "$MODEL_REPO" "$MODEL_FILE" \
+            --revision "$MODEL_REVISION" || return
+    fi
+    pack=$(realpath -e -- "$pack") || return
     printf 'Checking SHA-256 before GPU launch.\n'
     printf '%s  %s\n' "$MODEL_SHA256" "$pack" | sha256sum --check - || return
 
@@ -70,11 +73,13 @@ up() {
 
 status() {
     # Basalt lists configured models even during startup and after an unload.
-    curl -fsS --connect-timeout 1 --max-time 3 "$BASE_URL/models" | python3 -c '
+    local response
+    response=$(curl -fsS --connect-timeout 1 --max-time 3 "$BASE_URL/models") || return 1
+    python3 -c '
 import json, sys
 rows = json.load(sys.stdin)["data"]
 sys.exit(not any(r["id"] == sys.argv[1] and r["status"]["value"] == "loaded" for r in rows))
-' "$SERVED_MODEL"
+' "$SERVED_MODEL" <<<"$response"
 }
 
 down() {

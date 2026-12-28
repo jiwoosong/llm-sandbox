@@ -12,7 +12,11 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RECIPES = ["qwen4-35b-a3b-basalt-lab", "mistral5-nano-95b-a7b-basalt-lab"]
+RECIPES = [
+    "qwen4-35b-a3b-basalt-lab",
+    "mistral5-nano-95b-a7b-basalt-lab",
+    "mistral5-nano-95b-a7b-basalt-lab-unbound",
+]
 
 
 @pytest.fixture(params=RECIPES)
@@ -53,7 +57,7 @@ if a[:2] == ["run", "--rm"]:
     pack.symlink_to(blob)
 ''')
     curl = tmp_path / "curl"
-    curl.write_text('#!/bin/sh\nprintf "%s" "$MODELS"\n')
+    curl.write_text('#!/bin/sh\n[ "$CASE" != offline ] || exit 7\nprintf "%s" "$MODELS"\n')
     for program in (docker, curl):
         program.chmod(0o755)
 
@@ -105,6 +109,30 @@ def test_basalt_launch_requires_verified_pack(lab, case):
                         ("--allowed-host", name), ("--web-host", "127.0.0.1"),
                         ("--web-port", "8081"), ("--vision", "dynamic")]:
         assert server[server.index(flag) + 1] == value
+
+
+def test_basalt_cached_pack_skips_download_and_rechecks_sha256(lab, tmp_path):
+    _, run = lab
+    result, cold = run("up")
+    assert result.returncode == 0, result.stderr
+    result, warm = run("up", "download-failed")
+    assert result.returncode == 0, result.stderr
+    assert [a[:2] for a in warm[len(cold):] if a[0] == "run"] == [["run", "-d"]]
+
+    # Keep the same size and revision, so only the checksum exposes the corruption.
+    next((tmp_path / "hub").glob("models--*/blob")).write_bytes(b"corrupt")
+    result, calls = run("up", "download-failed")
+    assert result.returncode != 0
+    assert not any(a[0] == "run" for a in calls[len(warm):])
+
+
+def test_basalt_offline_status_skips_json_parser(lab, tmp_path):
+    _, run = lab
+    python = tmp_path / "python3"
+    python.write_text("#!/bin/sh\ntouch parser-ran\n")
+    python.chmod(0o755)
+    assert run("status", "offline")[0].returncode != 0
+    assert not (tmp_path / "parser-ran").exists()
 
 
 def test_basalt_ready_requires_expected_loaded_alias(lab):

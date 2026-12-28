@@ -2,10 +2,11 @@
 
 ## Core
 
-- [Access Guide](access.md) - Local·remote model API, Open WebUI, report 열기
+- [Access Guide](access.md) - `lab connect`, NVIDIA Sync, OpenCode, PDF, Open WebUI, 모델 API와 보고서 접근
 - [Architecture](architecture.md) - Recipe, `lab`, upstream tool의 책임과 데이터 흐름
 - [Benchmark Data](benchmark-data.md) - Benchmark artifact, provenance, metric 해석 기준
-- [Open WebUI Operations](open-webui.md) - Docker 연결, 일반 Linux 설치, NVIDIA Sync
+- [Open WebUI Operations](open-webui.md) - 설치, Docker network 연결, connection 진단
+- [한국어 추론·법률](../bench/ko-law/README.md)과 [연구·검색](../bench/research/README.md) - 과제 구성, 실행 절차와 채점 기준
 
 ## Concepts
 
@@ -30,6 +31,6 @@
 - [RTX Basalt Runtime Pins](research/rtx-basalt.md) - Ampere/Ada version·pack·호환성과 검증 범위
 
 - [Upstream Tool Interfaces](research/upstream-tools.md) - SparkRun과 `tool-eval-bench`의 확인된 interface
-- [Qwen3.8 Runtime and Model Formats](research/qwen38-runtime-formats.md) - 현재 recipe의 checkpoint/runtime 호환성
-- [GPT-OSS llama.cpp Baselines](research/gpt-oss-llamacpp.md) - 20B/120B MXFP4 smoke-test recipe의 고정값과 검증 범위
+- [Runtime and Model Formats](research/qwen38-runtime-formats.md) - recipe 출처·checkpoint/runtime 호환성과 이전 Qwen 조사
+- [GPT-OSS llama.cpp Baselines](research/gpt-oss-llamacpp.md) - 20B MXFP4와 이전 120B smoke-test의 고정값·검증 범위
 - [Benchmark Options](research/benchmark-options.md) - 추가 quality·serving benchmark 후보와 도입 조건

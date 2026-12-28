@@ -145,12 +145,6 @@ def install_docker_stub(root: Path) -> tuple[Path, dict[str, str]]:
     return command_log, env
 
 
-def recipe_hash(output: str) -> str:
-    match = re.search(r"^Recipe hash:\s+([0-9a-f]{64})$", output, re.MULTILINE)
-    assert match, output
-    return match.group(1)
-
-
 def install_tool_eval_stub(root: Path) -> tuple[Path, dict[str, str]]:
     bin_dir = root / "test-bin"
     bin_dir.mkdir()
@@ -250,6 +244,22 @@ def test_list_discovers_recipes_and_reports_custom_status(sandbox: Path) -> None
     assert completed.stdout.index("alpha") < completed.stdout.index("zeta")
 
 
+@pytest.mark.parametrize(
+    "args", [("list",), ("list", "--source"), ("status",), ("status", "--all"), ("status", "once")]
+)
+def test_status_loads_and_probes_each_recipe_once(sandbox: Path, args: tuple[str, ...]) -> None:
+    trace = sandbox / "trace"
+    recipe = write_recipe(sandbox, "once", status_body='echo probe >> "$TRACE"; exit 0')
+    with (recipe / "recipe.sh").open("a", encoding="utf-8") as script:
+        script.write('echo load >> "$TRACE"\n')
+
+    result = run_lab(sandbox, *args, env={"TRACE": str(trace)})
+
+    assert result.returncode == 0, result.stderr
+    assert "once" in result.stdout and "running" in result.stdout
+    assert trace.read_text().splitlines() == ["load", "probe"]
+
+
 def test_status_summary_hides_stopped_recipes_and_keeps_details_in_show(sandbox: Path) -> None:
     active = "muse-glimmer-1.5-30b-abliterated-glimmer-turbo-int4-dflash2-rtx4090"
     recipe = write_recipe(sandbox, active, status_body="return 0")
@@ -298,8 +308,9 @@ def test_rejects_invalid_or_traversal_recipe_names(sandbox: Path, name: str) -> 
     assert "invalid recipe name" in completed.stderr
 
 
-def test_unknown_recipe_has_actionable_error(sandbox: Path) -> None:
-    completed = run_lab(sandbox, "show", "not-here")
+@pytest.mark.parametrize("command", ["show", "status"])
+def test_unknown_recipe_has_actionable_error(sandbox: Path, command: str) -> None:
+    completed = run_lab(sandbox, command, "not-here")
 
     assert completed.returncode != 0
     assert "unknown recipe 'not-here'" in completed.stderr
@@ -367,6 +378,7 @@ def test_lifecycle_actions_dispatch_to_recipe_functions(sandbox: Path) -> None:
         if action == "up":
             assert "Host API:      http://127.0.0.1:9876/v1" in completed.stdout
             assert "Docker API:    http://actions:8080/v1" in completed.stdout
+            assert "Docker setup:  ./lab connect <client-container>" in completed.stdout
             assert "Readiness:     ./lab status actions" in completed.stdout
 
     assert action_log.read_text(encoding="utf-8").splitlines() == [
@@ -439,7 +451,7 @@ def test_show_parses_metadata_and_hashes_recipe_contents(sandbox: Path) -> None:
     assert recipe_hash(second.stdout) == first_hash
     assert f"Identity:     hashable@{first_hash[:12]}" in first.stdout
     assert "Engine:       mock-engine" in first.stdout
-    assert "Source:       test-suite" in first.stdout
+    assert "Recipe source: test-suite" in first.stdout
     assert "Model:        org/hashable" in first.stdout
     assert "Served model: served-hashable" in first.stdout
     assert "Docker URL:   http://hashable:8080/v1" in first.stdout
@@ -465,7 +477,7 @@ def test_show_distinguishes_recipe_source_image_and_model_revision(sandbox: Path
     completed = run_lab(sandbox, "show", "provenance")
 
     assert completed.returncode == 0, completed.stderr
-    assert "Source:       test-suite" in completed.stdout
+    assert "Recipe source: test-suite" in completed.stdout
     assert "Source URL:    https://example.com/author/recipe" in completed.stdout
     assert "Runtime image: example/runtime@sha256:abc" in completed.stdout
     assert "Model revision: pinned-model-revision" in completed.stdout
@@ -483,7 +495,7 @@ def test_optional_provenance_does_not_leak_into_a_minimal_recipe(sandbox: Path) 
     completed = run_lab(sandbox, "show", "minimal", env=env)
 
     assert completed.returncode == 0, completed.stderr
-    assert "Source:       custom" in completed.stdout
+    assert "Recipe source: custom" in completed.stdout
     assert "Source URL:" not in completed.stdout
     assert "Runtime image:" not in completed.stdout
     assert "Model revision:" not in completed.stdout
@@ -1028,3 +1040,55 @@ def test_guide_dispatches_explicit_recipe_without_running_lifecycle(sandbox: Pat
     write_recipe(sandbox, "no-guide")
     result = run_lab(sandbox, "guide", "no-guide")
     assert result.returncode != 0 and "has no guide" in result.stderr
+
+
+def test_report_preserves_renamed_history_without_merging_configuration_hashes(sandbox: Path) -> None:
+    old_name, name = "model-vllm-nvfp4-mtp", "model-vllm-author"
+    rows = []
+    for index, (hash_value, score) in enumerate((("old-hash", 80), ("new-hash", 90))):
+        run_id = f"run-{index}"
+        report = sandbox / "results" / "raw" / f"{run_id}.md"
+        report.write_text(
+            f'- **Run ID**: `{run_id}`\n- **Final Score**: **{score}**\n',
+            encoding="utf-8",
+        )
+        rows.append({
+            "recipe": name, "original_recipe": old_name if index == 0 else "",
+            "recipe_hash": hash_value, "tool_eval_run_id": run_id,
+            "engine": "vllm", "model": "org/model", "benchmark_profile": "tool-agent",
+            "source": "historical-source", "result_path": str(report.relative_to(sandbox)),
+        })
+    catalog = sandbox / "results" / "index.jsonl"
+    catalog.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    assert not (sandbox / "recipes" / name).exists()
+
+    completed = run_lab(sandbox, "report")
+
+    assert completed.returncode == 0, completed.stderr
+    with (sandbox / "results" / "runs.csv").open(encoding="utf-8", newline="") as handle:
+        runs = list(csv.DictReader(handle))
+    assert [(row["recipe_hash"], row["original_recipe"], row["tool_score"]) for row in runs] == [
+        ("old-hash", old_name, "80"), ("new-hash", "", "90"),
+    ]
+    assert [row["result_path"] for row in runs] == [row["result_path"] for row in rows]
+    assert all(row["source"] == "historical-source" for row in runs)
+    with (sandbox / "results" / "comparison.csv").open(encoding="utf-8", newline="") as handle:
+        comparisons = list(csv.DictReader(handle))
+    assert len(comparisons) == 2
+    assert {row["recipe_hash"] for row in comparisons} == {"old-hash", "new-hash"}
+    assert old_name in (sandbox / "results" / "report-runs.html").read_text(encoding="utf-8")
+
+
+def test_list_aligns_long_names_and_keeps_only_source_and_status(sandbox: Path) -> None:
+    long_name = "qwen38-flash-next-125b-a6b-vllm-community-example"
+    write_recipe(sandbox, long_name, status_body="return 0")
+    write_recipe(sandbox, "short")
+
+    completed = run_lab(sandbox, "list", "--source")
+
+    assert completed.returncode == 0, completed.stderr
+    lines = completed.stdout.splitlines()
+    assert lines[0].split() == ["RECIPE", "SOURCE", "STATUS"]
+    assert all(line.index("test-suite") == lines[0].index("SOURCE") for line in lines[1:])
+    assert all(line.split()[0] in {long_name, "short"} for line in lines[1:])
+    assert "org/" not in completed.stdout

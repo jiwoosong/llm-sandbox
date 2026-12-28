@@ -2,6 +2,7 @@
 __pycache__/
 .pytest_cache/
 *.py[cod]
+.local/recipe-backups/
 
 # tool-eval-bench owns these native artifacts. Keep only the thin catalog in Git.
 results/raw/*
@@ -14,6 +15,7 @@ results/raw/*
 bench/private/*
 !bench/private/.gitkeep
 bench/profiles/local-*.args
+/bench/.papers-*/
 
 # Local GPU diagnostics; reviewed summaries belong in docs/research.
 results/muse-vision-gpu*.json
