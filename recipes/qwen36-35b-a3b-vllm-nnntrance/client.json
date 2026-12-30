@@ -1,0 +1,7 @@
+{
+  "context": 262144,
+  "output": 8192,
+  "vision": true,
+  "tools": true,
+  "reasoning": true
+}

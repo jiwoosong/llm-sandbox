@@ -8,6 +8,8 @@
 - [Open WebUI Operations](open-webui.md) - 설치, Docker network 연결, connection 진단
 - [한국어 추론·법률](../bench/ko-law/README.md)과 [연구·검색](../bench/research/README.md) - 과제 구성, 실행 절차와 채점 기준
 
+- [Agent Connections](agent-connections.md) - 전체 레시피의 OpenCode·Hermes·Pi 등록, 설정 보존과 원격 접속
+
 ## Concepts
 
 - [Low-Precision Inference and Quantization](concepts/precision-and-quantization.md) - Quantization error, block scaling, GEMM path, NVFP4·MXFP4
@@ -25,6 +27,8 @@
 - [DGX Spark Notes](dgx-spark/index.md) - 현재 platform 요약과 날짜별 forum/model snapshot
 
 ## Implementation Research
+
+- [Agent Connection Interfaces](research/agent-connections.md) - 클라이언트별 공식 설정 형식과 검증 범위
 
 - [Muse Glimmer RTX Build Pins](research/muse-glimmer-rtx.md) - source/patch/model pins와 GPU 검증 범위
 

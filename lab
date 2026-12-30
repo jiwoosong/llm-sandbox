@@ -19,6 +19,7 @@ Usage:
   ./lab list [--source]
   ./lab show <recipe>
   ./lab connect <client-container>
+  ./lab connect <recipe> <info|opencode|hermes|pi> [--write] [--check] [options]
   ./lab build <recipe>
   ./lab up <recipe> [--logs | --follow]
   ./lab logs <recipe> [--follow]   (recipes with Docker log support)
@@ -581,8 +582,20 @@ main() {
             _lab_show "$2"
             ;;
         connect)
-            _lab_expect_args 2 "$#"
-            _lab_connect "$2"
+            if (( $# == 2 )); then
+                _lab_connect "$2"
+            elif (( $# >= 3 )); then
+                (
+                    _lab_load_recipe "$2"
+                    _lab_require_command python3
+                    [[ -f "$DIR/client.json" ]] || _lab_die "recipe '$NAME' needs client.json; see docs/agent-connections.md"
+                    python3 "$LAB_ROOT/scripts/connect.py" "$3" --recipe "$NAME" \
+                        --profile "$DIR/client.json" --base-url "$BASE_URL" --served-model "$SERVED_MODEL" "${@:4}"
+                )
+            else
+                _lab_usage >&2
+                exit 2
+            fi
             ;;
         up|logs)
             if (( $# == 2 )); then

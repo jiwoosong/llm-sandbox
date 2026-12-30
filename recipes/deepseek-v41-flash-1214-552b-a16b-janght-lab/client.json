@@ -1,0 +1,12 @@
+{
+  "context": 65536,
+  "output": 8192,
+  "vision": true,
+  "tools": true,
+  "reasoning": true,
+  "reasoning_efforts": [
+    "low",
+    "high",
+    "max"
+  ]
+}

@@ -21,7 +21,7 @@ timestamp: 2026-09-01
 | 대상 | Owner |
 |---|---|
 | Model, image, engine flags, ports, mounts, patches | `recipes/<name>/` |
-| Discovery, validation, readiness, lifecycle dispatch, explicit client network attachment | `lab` |
+| Discovery, validation, readiness, lifecycle dispatch, explicit client network attachment and agent configuration | `lab` |
 | Recipe content identity와 run 연결 | `lab`, `results/index.jsonl` |
 | Benchmark execution, native history, database | `tool-eval-bench` |
 | Summary/throughput CSV와 static HTML | `scripts/report.py` |
@@ -38,6 +38,7 @@ timestamp: 2026-09-01
 - `BASE_URL`은 host-side lifecycle과 benchmark 주소
 - Docker client 주소는 recipe의 optional `CONTAINER_BASE_URL`로 제공
 - `lab connect <container>`는 기존 client container를 공용 `llm-sandbox` network에 idempotent하게 연결
+- `lab connect <recipe> <client>`는 recipe의 `client.json`과 host URL/served ID로 native agent 설정을 생성·명시적으로 병합. 엔진 arguments를 변환하거나 inference proxy를 추가하지 않음
 - `up`은 UI container를 자동 탐색하거나 변경하지 않으며 `lab`은 proxy·service registry를 제공하지 않음
 
 ## Change Rule

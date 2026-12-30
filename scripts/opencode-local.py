@@ -179,6 +179,19 @@ def configure(expected=None, *, v2=None):
     config = model_config(payload, expected, read_profiles())
     config['provider']['dgx-local']['options']['apiKey'] = api_key
     destination = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config'))) / 'opencode/llm-sandbox.json'
+    # Explicit common connections survive NVIDIA Sync regenerating its selected model.
+    # V2 accepts both namespaces during legacy migration; keep each provider's format intact.
+    if destination.exists():
+        previous = json.loads(destination.read_text())
+        if not isinstance(previous, dict):
+            raise ValueError('Existing generated OpenCode config must be an object.')
+        for namespace in ('provider', 'providers'):
+            saved = {name: entry for name, entry in previous.get(namespace, {}).items()
+                     if name.startswith('llm-sandbox-')}
+            if saved:
+                config.setdefault(namespace, {}).update(saved)
+                config['enabled_providers'].extend(name for name in saved
+                                                  if name not in config['enabled_providers'])
     extra_path = destination.with_name('llm-sandbox-extra.json')
     if extra_path.exists():
         extra = json.loads(extra_path.read_text())

@@ -28,6 +28,10 @@ NAME="your-recipe"
 - Bundled Docker recipe의 Host API는 `127.0.0.1`에만 publish됨
 - 따라서 Open WebUI에 `host.docker.internal:<Host API port>`를 등록하지 않음
 
+## OpenCode · Hermes · Pi
+
+일반 설치 클라이언트는 `./lab connect "$NAME" <opencode|hermes|pi> --write --check`로 등록한다. 포워딩 포트를 쓴다면 `--url` 또는 동일한 `LAB_PORT`를 지정한다. [공통 연결·모델 선택·설정 보존](agent-connections.md)을 참조한다. 아래 NVIDIA Sync의 전용 OpenCode 경로도 유지한다.
+
 ## Open WebUI 연결
 
 Open WebUI container가 실행 중인 상태에서 한 번 연결:

@@ -1,0 +1,8 @@
+{
+  "context": 262144,
+  "output": 8192,
+  "vision": true,
+  "tools": true,
+  "reasoning": true,
+  "key_file": "${GLIMMER_DATA_DIR:-~/.cache/llm-sandbox/glimmer}/api-key"
+}

@@ -39,6 +39,8 @@ Last reviewed: 2026-12-28
 
 ## Current Alignment
 
+Connection update reviewed: 2026-12-30
+
 ### Current Target
 
 운영 방식이 다른 local LLM recipe를 안전하게 실행하고 benchmark 결과를 재현·비교할 수 있는 compact sandbox.
@@ -46,7 +48,7 @@ Last reviewed: 2026-12-28
 ### Decisions
 
 - [accepted] Recipe가 engine semantics와 lifecycle 구현을 소유
-- [accepted] `lab`은 discovery, dispatch, readiness, hashing, benchmark 연결만 담당
+- [accepted] `lab`은 discovery, dispatch, readiness, hashing, benchmark와 명시적 client 연결을 담당
 - [accepted] Lifecycle command는 자동으로 결합하지 않음
 - [accepted] Benchmark provenance는 recipe content hash와 native run을 연결
 - [accepted] 기본 benchmark는 synthetic privacy-routing pack; `--hard`는 전체 tool-agent profile의 alias
@@ -70,6 +72,8 @@ Last reviewed: 2026-12-28
 - [open] 각 recipe의 runtime benchmark coverage와 best-known configuration 갱신
 
 ### Current State
+
+- 전체 31개 레시피가 `lab connect <recipe> <info|opencode|hermes|pi>`로 접속 메타데이터와 일반 설치용 설정을 제공한다. 쓰기는 명시적 `--write`이며 기존 provider·기본 모델·symlink·native wrapper/Sync workflow를 보존한다. 연결 검사는 추론 없이 인증된 모델 목록만 조회한다. 서버 lifecycle·GPU 설정은 변경하지 않는다.
 
 - `lab list`와 `status`는 각 레시피를 한 번씩 읽고, NVIDIA Sync는 각 단계가 완료되면 즉시 진행한다. DGX의 Mistral 5 Nano 일반판·Unbound와 Qwen4 Basalt는 캐시된 pack의 SHA-256을 검사한다. Flash Next Salient는 인덱스와 메타데이터의 SHA-256, 가중치 데이터 총 크기를 검증한다. 캐시가 완전하면 네 레시피 모두 다운로드 컨테이너를 생략한다.
 
