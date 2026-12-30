@@ -1,4 +1,16 @@
 {
   "name": "muse-glimmer-1.5-30b-abliterated-glimmer-turbo-int4-dflash2-rtx4090",
-  "base_url": "http://127.0.0.1:18111/v1"
+  "base_url": "http://127.0.0.1:18111/v1",
+  "context": 524288,
+  "output": 8192,
+  "vision": true,
+  "tools": true,
+  "reasoning": true,
+  "key_file": "${GLIMMER_DATA_DIR:-~/.cache/llm-sandbox/glimmer}/api-key",
+  "reasoning_efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+  ]
 }

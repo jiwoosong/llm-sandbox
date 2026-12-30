@@ -136,6 +136,20 @@ docker logs -f "$NAME"
 - 모델 loading 중: `status` 실패 가능; log 확인 후 재실행
 - `docker logs`의 `Ctrl-C`: log follow만 종료, container는 계속 실행
 
+### OpenCode · Hermes · Pi 연결
+
+서버가 실행 중이면 일반 설치한 클라이언트에 한 번 등록한다. 31개 레시피 모두 같은 명령을 사용한다.
+
+```bash
+./lab connect "$NAME" info                         # 주소·실제 모델 ID·문맥·인증 참조
+./lab connect "$NAME" opencode                     # 미리보기
+./lab connect "$NAME" opencode --write --check     # 모델 목록 확인 후 기존 설정에 병합
+./lab connect "$NAME" hermes --write --check
+./lab connect "$NAME" pi --write --check
+```
+
+등록 후 OpenCode/Pi의 `/models`·`/model` 또는 출력된 Hermes 실행 명령으로 선택한다. 기존 기본 모델·다른 provider와 recipe wrapper를 유지한다. 재설치 후에는 등록 명령만 다시 실행한다. [설정 보존·Tailscale·원격 주소·사용법](docs/agent-connections.md).
+
 ### API와 Open WebUI
 
 | 사용하는 위치 | 주소 |

@@ -1,0 +1,8 @@
+{
+  "context": 16384,
+  "output": 4096,
+  "vision": false,
+  "tools": true,
+  "reasoning": true,
+  "note": "65536 total context / 4 parallel slots = 16384 tokens per sequence."
+}

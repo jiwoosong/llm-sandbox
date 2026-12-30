@@ -9,7 +9,7 @@
 ## Ownership boundaries
 
 - `recipes/<name>/`: model, engine, image, flags, ports, mounts, patches, and lifecycle implementation.
-- `lab`: recipe discovery and validation, lifecycle dispatch, explicit Docker client attachment, readiness checks, content hashing, benchmark invocation, and provenance catalog append.
+- `lab`: recipe discovery and validation, lifecycle dispatch, explicit Docker client attachment and native agent configuration, readiness checks, content hashing, benchmark invocation, and provenance catalog append.
 - `bench/profiles/*.args`: one-suite `tool-eval-bench` profiles; no engine or benchmark abstraction.
 - `bench/packs/`: upstream scenario packs; real private data belongs only in ignored local paths.
 - `scripts/report.py`: model-centric CSV and static HTML generation from supported exports and native reports.
@@ -32,6 +32,7 @@ Keep engine semantics in the recipe. Do not add a common schema that translates 
 - Bind starter endpoints to loopback unless public exposure is an explicit recipe requirement.
 - Keep `BASE_URL` host-readable. A Docker recipe that exposes `CONTAINER_BASE_URL` must join the shared `llm-sandbox` network; its Docker launch remains recipe-owned.
 - Keep Docker client attachment explicit. Do not make `up` discover or mutate UI containers automatically.
+- Agent connection metadata lives in recipe `client.json`; use per-request context and only enabled modalities. Keep native client writes explicit and preserve other providers/defaults. See `docs/agent-connections.md`.
 - Pass secrets through environment variables. Never commit tokens or a populated `.env`.
 - Preserve unrelated worktree changes.
 - Avoid heavy image builds, model downloads, or GPU runs unless the task explicitly requires runtime validation.
@@ -56,6 +57,7 @@ Keep engine semantics in the recipe. Do not add a common schema that translates 
 ./lab list
 ./lab show <recipe>
 ./lab connect <client-container>
+./lab connect <recipe> <info|opencode|hermes|pi> [--write] [--check]
 ./lab build <recipe>
 ./lab up <recipe>
 ./lab status [recipe]

@@ -17,6 +17,7 @@ description: Add or update a Docker, SparkRun, shell, or source-build serving re
    - Required metadata: `NAME`, `MODEL`, `ENGINE`, `BASE_URL`
    - Recommended metadata: `SERVED_MODEL`, `SOURCE`
    - Recipe origin: `SOURCE=community/<owner>`, `local/<reference>`, or `official/<upstream>`; `official` requires an upstream-published recipe, not just official weights/image. Add optional `SOURCE_URL` for the recipe or guide.
+   - Agent connection metadata: add `client.json` with per-request `context`, client `output` budget, `vision`, `tools`, `reasoning`, optional `reasoning_efforts` and a non-secret `key_file` reference. See `docs/agent-connections.md`; all bundled recipes must render for OpenCode, Hermes and Pi.
    - Optional benchmark overrides: `BENCH_BACKEND`, `BENCH_TOKENIZER`
    - Required functions: `build()`, `up()`, `down()`
    - Optional function: `status()`

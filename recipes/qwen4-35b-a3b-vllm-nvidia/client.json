@@ -1,0 +1,8 @@
+{
+  "context": 32768,
+  "output": 8192,
+  "vision": false,
+  "tools": true,
+  "reasoning": true,
+  "note": "Conservative 32K/text client budget: server context is auto; GPU vision needs R595+. Verify before --context/--vision overrides."
+}

@@ -282,3 +282,20 @@ def test_v2_serve_uses_private_persistent_password(helper, tmp_path, monkeypatch
         assert args == [binary, 'serve', '--hostname', '127.0.0.1', '--port', '4096']
         assert env['OPENCODE_PASSWORD'] == password.read_text().strip()
         assert env['OPENCODE_PASSWORD'] not in (tmp_path / 'opencode/llm-sandbox.json').read_text()
+
+
+def test_common_connections_survive_sync_regeneration(helper, monkeypatch):
+    api(monkeypatch, helper, ['first'])
+    path, _ = helper.configure(v2=True)
+    previous = json.loads(path.read_text())
+    saved = {'legacy': {'name': 'legacy connection'}, 'native': {'name': 'native connection'}}
+    previous['provider']['llm-sandbox-legacy'] = saved['legacy']
+    previous['providers'] = {'llm-sandbox-native': saved['native']}
+    path.write_text(json.dumps(previous))
+    api(monkeypatch, helper, ['second'])
+    helper.configure('second', v2=True)
+    current = json.loads(path.read_text())
+    assert current['model'] == 'dgx-local/second'
+    assert current['provider']['llm-sandbox-legacy'] == saved['legacy']
+    assert current['providers']['llm-sandbox-native'] == saved['native']
+    assert set(current['enabled_providers']) == {'dgx-local', 'llm-sandbox-legacy', 'llm-sandbox-native'}
